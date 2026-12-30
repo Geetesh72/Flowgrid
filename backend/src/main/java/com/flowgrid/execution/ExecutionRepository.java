@@ -1,0 +1,21 @@
+package com.flowgrid.execution;
+
+import java.util.Optional;
+import java.util.UUID;
+import com.flowgrid.definition.WorkflowDefinition;
+import com.flowgrid.definition.WorkflowTask;
+
+interface ExecutionRepository {
+    record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt) {
+        TaskContext context() {
+            return new TaskContext(executionId, task.id(), businessAttempt);
+        }
+    }
+
+    UUID create(WorkflowDefinition definition, int capacity);
+    Optional<WorkflowExecution.Snapshot> snapshot(UUID id);
+    Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
+    boolean renew(Claim claim, long leaseMillis);
+    boolean retry(Claim claim);
+    boolean complete(Claim claim, String failure);
+}

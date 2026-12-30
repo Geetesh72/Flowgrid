@@ -1,0 +1,64 @@
+server:
+  address: 127.0.0.1
+spring:
+  kafka:
+    bootstrap-servers: 127.0.0.1:19092
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 8000
+    consumer:
+      group-id: flowgrid-audit-v1
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+    listener:
+      ack-mode: record
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:${FLOWGRID_PG_PORT:55432}/flowgrid
+    username: flowgrid
+    password: ${FLOWGRID_DB_PASSWORD}
+    hikari:
+      connection-timeout: 3000
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-trailing-tokens: true
+    parser:
+      strict-duplicate-detection: true
+  application:
+    name: flowgrid
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+flowgrid:
+  events:
+    topic: flowgrid.lifecycle.v1
+    enabled: true
+    poll-ms: 200
+  execution:
+    workers: 4
+    max-active: 32
+    poll-ms: 100
+    lease-ms: 15000
+    max-attempts: 3
+    retry:
+      max-attempts: 3
+      initial-delay-ms: 1000
+      multiplier: 2
+      max-delay-ms: 30000
+      jitter: 0.2
+  simulation:
+    fail-first-payment: false

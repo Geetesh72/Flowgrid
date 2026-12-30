@@ -1,0 +1,270 @@
+package com.flowgrid.execution;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+import com.flowgrid.definition.WorkflowDefinition;
+import com.flowgrid.definition.WorkflowTask;
+import com.flowgrid.execution.WorkflowExecution.Snapshot;
+import com.flowgrid.execution.WorkflowExecution.TaskSnapshot;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+@Repository
+public class JdbcExecutionRepository implements ExecutionRepository {
+    private final JdbcTemplate jdbc;
+
+    private final RetryPolicy defaults;
+
+    public JdbcExecutionRepository(JdbcTemplate jdbc, RetryPolicy defaults) {
+        this.defaults = defaults;
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    @Transactional
+    public UUID create(WorkflowDefinition definition, int capacity) {
+        // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
+        jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
+        int active = jdbc.queryForObject("""
+                SELECT count(*) FROM workflow_executions WHERE status IN ('QUEUED','RUNNING')
+                """, Integer.class);
+        if (active >= capacity) throw new ExecutionService.CapacityExceededException();
+
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO workflow_executions(id, workflow_id, version, retry_limit, initial_delay_ms,
+                                                multiplier, max_delay_ms, jitter)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, definition.id(), definition.version(), defaults.maxAttempts(), defaults.initialDelayMs(),
+                defaults.multiplier(), defaults.maxDelayMs(), defaults.jitter());
+        jdbc.update("""
+                INSERT INTO task_executions(execution_id, task_id, position)
+                SELECT ?, task->>'id', ordinal
+                FROM workflow_versions v, jsonb_array_elements(v.tasks) WITH ORDINALITY AS t(task, ordinal)
+                WHERE v.workflow_id = ? AND v.version = ?
+                """, id, definition.id(), definition.version());
+        jdbc.update("""
+                INSERT INTO task_dependencies(execution_id, task_id, prerequisite_id, position)
+                SELECT ?, task->>'id', prerequisite, ordinal
+                FROM workflow_versions v, jsonb_array_elements(v.tasks) AS t(task),
+                     jsonb_array_elements_text(task->'dependsOn') WITH ORDINALITY AS d(prerequisite, ordinal)
+                WHERE v.workflow_id = ? AND v.version = ?
+                """, id, definition.id(), definition.version());
+        return id;
+    }
+
+    @Override
+    public Optional<Snapshot> snapshot(UUID id) {
+        // One PostgreSQL statement gives both the header and every task the same MVCC snapshot.
+        return jdbc.query("""
+                SELECT e.*, t.task_id, t.status AS task_status, t.attempt_count, t.business_attempt, t.next_attempt_at,
+                       t.started_at AS task_start, t.finished_at AS task_finish, t.failure_reason AS task_reason
+                FROM workflow_executions e JOIN task_executions t ON t.execution_id = e.id
+                WHERE e.id = ? ORDER BY t.position
+                """, rs -> {
+            if (!rs.next()) return Optional.empty();
+            String workflow = rs.getString("workflow_id");
+            int version = rs.getInt("version");
+            var status = WorkflowStatus.valueOf(rs.getString("status"));
+            var created = time(rs, "created_at");
+            var started = time(rs, "started_at");
+            var finished = time(rs, "finished_at");
+            String reason = rs.getString("failure_reason");
+            var tasks = new ArrayList<TaskSnapshot>();
+            do {
+                tasks.add(new TaskSnapshot(rs.getString("task_id"), TaskStatus.valueOf(rs.getString("task_status")),
+                        rs.getInt("attempt_count"), rs.getInt("business_attempt"), time(rs, "next_attempt_at"),
+                        time(rs, "task_start"), time(rs, "task_finish"),
+                        rs.getString("task_reason")));
+            } while (rs.next());
+            return Optional.of(new Snapshot(id, workflow, version, status, created, started, finished, reason, tasks));
+        }, id);
+    }
+
+    private static Instant time(ResultSet rs, String column) throws SQLException {
+        var timestamp = rs.getTimestamp(column);
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    // Only the execution row is locked here. Recheck eligibility in a fresh statement after locking:
+    // a heartbeat can extend a lease without locking the execution.
+    private static final String ELIGIBLE = """
+            (t.status = 'RUNNING' AND t.lease_until <= statement_timestamp()
+             OR (t.status = 'PENDING' OR (t.status = 'RETRY_WAIT' AND t.next_attempt_at <= statement_timestamp()))
+                AND NOT EXISTS (
+                 SELECT 1 FROM task_dependencies d
+                 JOIN task_executions p ON p.execution_id = d.execution_id AND p.task_id = d.prerequisite_id
+                 WHERE d.execution_id = t.execution_id AND d.task_id = t.task_id AND p.status <> 'SUCCEEDED'))
+            """;
+
+    @Override
+    @Transactional
+    public Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt) {
+        var runs = jdbc.queryForList("""
+                SELECT e.id FROM workflow_executions e
+                WHERE e.status IN ('QUEUED','RUNNING') AND EXISTS (
+                    SELECT 1 FROM task_executions t WHERE t.execution_id = e.id AND
+                """ + ELIGIBLE + """
+                ) ORDER BY e.created_at, e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED
+                """, UUID.class);
+        if (runs.isEmpty()) return Optional.empty();
+        UUID id = runs.getFirst();
+        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken) {}
+        var candidates = jdbc.query("""
+                SELECT task_id, business_attempt, claim_in_attempt, claim_token
+                FROM task_executions t WHERE execution_id = ? AND
+                """ + ELIGIBLE + """
+                ORDER BY lease_until NULLS LAST, position LIMIT 1 FOR UPDATE SKIP LOCKED
+                """, (rs, row) -> new Candidate(rs.getString(1), rs.getInt(2),
+                        rs.getInt(3), rs.getObject(4, UUID.class)), id);
+        if (candidates.isEmpty()) return Optional.empty();
+
+        var candidate = candidates.getFirst();
+        String task = candidate.task();
+        boolean recovery = candidate.expiredToken() != null;
+        boolean exhausted = recovery && candidate.claims() >= maxClaimsPerAttempt;
+        if (recovery) {
+            finishHistory(candidate.expiredToken(), exhausted ? "RECOVERY_EXHAUSTED" : "LEASE_EXPIRED",
+                    exhausted ? "Lease recovery limit reached" : "Lease expired");
+        }
+        if (exhausted) {
+            jdbc.update("""
+                    UPDATE task_executions SET status='FAILED', failure_reason='Lease recovery limit reached',
+                        finished_at=clock_timestamp(), worker_id=NULL, claim_token=NULL, lease_until=NULL
+                    WHERE execution_id=? AND task_id=?
+                    """, id, task);
+            finalizeRun(id, task);
+            return Optional.empty();
+        }
+        var dependencies = jdbc.queryForList("""
+                SELECT prerequisite_id FROM task_dependencies
+                WHERE execution_id=? AND task_id=? ORDER BY position
+                """, String.class, id, task);
+        UUID token = UUID.randomUUID();
+        int businessAttempt = recovery ? candidate.businessAttempt() : candidate.businessAttempt() + 1;
+        int claimInAttempt = recovery ? candidate.claims() + 1 : 1;
+        jdbc.update("""
+                UPDATE workflow_executions SET status='RUNNING', started_at=clock_timestamp()
+                WHERE id=? AND status='QUEUED'
+                """, id);
+        jdbc.update("""
+                UPDATE task_executions SET status='RUNNING', attempt_count=attempt_count+1,
+                    business_attempt=?, claim_in_attempt=?, next_attempt_at=NULL, failure_reason=NULL,
+                    started_at=coalesce(started_at,clock_timestamp()), worker_id=?, claim_token=?,
+                    lease_until=clock_timestamp() + ? * interval '1 millisecond'
+                WHERE execution_id=? AND task_id=?
+                """, businessAttempt, claimInAttempt, worker, token, leaseMillis, id, task);
+        jdbc.update("""
+                INSERT INTO task_attempts(claim_token, execution_id, task_id, claim_number, business_attempt,
+                                          claim_in_attempt, worker_id)
+                SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
+                FROM task_executions WHERE execution_id=? AND task_id=?
+                """, id, task);
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt));
+    }
+
+    private static final String OWNED = """
+            WHERE execution_id=? AND task_id=? AND status='RUNNING' AND worker_id=? AND claim_token=?
+              AND business_attempt=? AND lease_until > clock_timestamp()
+            """;
+
+    @Override
+    public boolean renew(Claim claim, long leaseMillis) {
+        return jdbc.update("""
+                UPDATE task_executions SET lease_until=clock_timestamp() + ? * interval '1 millisecond'
+                """ + OWNED, leaseMillis, claim.executionId(), claim.task().id(), claim.worker(),
+                claim.token(), claim.businessAttempt()) == 1;
+    }
+
+    @Override
+    @Transactional
+    public boolean complete(Claim claim, String failure) {
+        lockExecution(claim.executionId());
+        return finish(claim, failure, failure == null ? "SUCCEEDED" : "PERMANENT_FAILURE");
+    }
+
+    private RetryPolicy lockExecution(UUID id) {
+        return jdbc.queryForObject("""
+                SELECT retry_limit, initial_delay_ms, multiplier, max_delay_ms, jitter
+                FROM workflow_executions WHERE id=? FOR UPDATE
+                """, (rs, row) -> new RetryPolicy(rs.getInt(1), rs.getLong(2), rs.getDouble(3),
+                        rs.getLong(4), rs.getDouble(5)), id);
+    }
+
+    @Override
+    @Transactional
+    public boolean retry(Claim claim) {
+        var policy = lockExecution(claim.executionId());
+        if (claim.businessAttempt() >= policy.maxAttempts()) {
+            return finish(claim, "Transient failure: retry limit reached", "RETRIES_EXHAUSTED");
+        }
+
+        long delay = policy.delayMillis(claim.businessAttempt(), ThreadLocalRandom.current().nextDouble());
+        String reason = "Transient handler failure";
+        int changed = jdbc.update("""
+                UPDATE task_executions SET status='RETRY_WAIT', failure_reason=?,
+                    next_attempt_at=clock_timestamp() + ? * interval '1 millisecond',
+                    worker_id=NULL, claim_token=NULL, lease_until=NULL
+                """ + OWNED, reason, delay, claim.executionId(), claim.task().id(), claim.worker(),
+                claim.token(), claim.businessAttempt());
+        if (changed == 0) return false;
+        finishHistory(claim.token(), "RETRY_SCHEDULED", reason);
+        return true;
+    }
+
+    private boolean finish(Claim claim, String failure, String outcome) {
+        UUID id = claim.executionId();
+        int changed = jdbc.update("""
+                UPDATE task_executions SET status=?, failure_reason=?, finished_at=clock_timestamp(),
+                    worker_id=NULL, claim_token=NULL, lease_until=NULL
+                """ + OWNED, failure == null ? "SUCCEEDED" : "FAILED", failure, id, claim.task().id(),
+                claim.worker(),
+                claim.token(), claim.businessAttempt());
+        if (changed == 0) return false;
+        finishHistory(claim.token(), outcome, failure);
+        finalizeRun(id, failure == null ? null : claim.task().id());
+        return true;
+    }
+
+    private void finishHistory(UUID token, String outcome, String failure) {
+        int updated = jdbc.update("""
+                UPDATE task_attempts a SET outcome=?, failure_reason=?, finished_at=clock_timestamp(),
+                    next_attempt_at=t.next_attempt_at
+                FROM task_executions t WHERE a.execution_id=t.execution_id AND a.task_id=t.task_id
+                    AND a.claim_token=? AND a.outcome='RUNNING'
+                """, outcome, failure, token);
+        if (updated != 1) throw new IllegalStateException("Active claim history missing");
+    }
+
+    // Called only with the parent locked. UNION deduplicates descendants at joins.
+    private void finalizeRun(UUID id, String failedTask) {
+        if (failedTask != null) {
+            jdbc.update("""
+                    WITH RECURSIVE blocked(task_id) AS (
+                        SELECT task_id FROM task_dependencies WHERE execution_id=? AND prerequisite_id=?
+                        UNION
+                        SELECT d.task_id FROM task_dependencies d JOIN blocked b ON d.prerequisite_id=b.task_id
+                        WHERE d.execution_id=?
+                    )
+                    UPDATE task_executions SET status='SKIPPED', finished_at=clock_timestamp(), failure_reason=?
+                    WHERE execution_id=? AND status='PENDING' AND task_id IN (SELECT task_id FROM blocked)
+                    """, id, failedTask, id, "Prerequisite failed: " + failedTask, id);
+            jdbc.update("""
+                    UPDATE workflow_executions SET failure_reason=coalesce(failure_reason, ?) WHERE id=?
+                    """, "Task failed: " + failedTask, id);
+        }
+        jdbc.update("""
+                UPDATE workflow_executions SET finished_at=clock_timestamp(),
+                    status=CASE WHEN failure_reason IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END
+                WHERE id=? AND NOT EXISTS (
+                    SELECT 1 FROM task_executions WHERE execution_id=? AND status IN ('PENDING','RUNNING','RETRY_WAIT'))
+                """, id, id);
+    }
+}

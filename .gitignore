@@ -106,3 +106,10 @@ Thumbs.db
 *.temp
 tmp/
 temp/
+
+# Local-only project documentation and planning
+*.[mM][dD]
+*.[mM][dD][xX]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+/docs/
+/.private/

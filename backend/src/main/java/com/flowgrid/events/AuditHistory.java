@@ -1,5 +1,6 @@
 package com.flowgrid.events;
 
+import com.flowgrid.monitoring.RuntimeMetrics.Delivery;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
@@ -55,8 +56,10 @@ public class AuditHistory {
 
     // The consumer shares the engine database. Require an exact match to a committed v1 envelope.
     // Publication status may still be CLAIMED when the Kafka record arrives.
+    public record Receipt(Delivery result, UUID eventId, UUID executionId) {}
+
     @Transactional
-    public void record(String key, byte[] value, String topic, int partition, long offset) {
+    public Receipt record(String key, byte[] value, String topic, int partition, long offset) {
         JsonNode event;
         UUID id;
         try {
@@ -66,7 +69,7 @@ public class AuditHistory {
             id = UUID.fromString(event.path("eventId").asText());
         } catch (IOException | IllegalArgumentException invalid) {
             reject(topic, partition, offset, "Malformed or oversized envelope");
-            return;
+            return new Receipt(Delivery.REJECTED, null, null);
         }
         var expected = jdbc.query("""
                 SELECT payload FROM outbox_events WHERE event_id=? AND schema_version=1
@@ -74,13 +77,14 @@ public class AuditHistory {
         if (expected.isEmpty() || !expected.getFirst().equals(event)
                 || !event.path("executionId").asText().equals(key)) {
             reject(topic, partition, offset, "Unknown event, version, key or payload mismatch");
-            return;
+            return new Receipt(Delivery.REJECTED, null, null);
         }
-        jdbc.update("""
+        int inserted = jdbc.update("""
                 INSERT INTO audit_events(event_id, execution_id, occurred_at, payload)
                 SELECT event_id, execution_id, occurred_at, payload FROM outbox_events WHERE event_id=?
                 ON CONFLICT (event_id) DO NOTHING
                 """, id);
+        return new Receipt(inserted == 1 ? Delivery.RECORDED : Delivery.DUPLICATE, id, UUID.fromString(key));
     }
 
     private void reject(String topic, int partition, long offset, String reason) {

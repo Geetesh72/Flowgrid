@@ -1,0 +1,17 @@
+apiVersion: 1
+datasources:
+  - name: FlowGrid Prometheus
+    uid: flowgrid-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5s
+  - name: FlowGrid Jaeger
+    uid: flowgrid-jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: false

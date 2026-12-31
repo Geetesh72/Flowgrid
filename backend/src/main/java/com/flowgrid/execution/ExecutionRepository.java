@@ -6,7 +6,7 @@ import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 
 interface ExecutionRepository {
-    record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt) {
+    record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position) {
         TaskContext context() {
             return new TaskContext(executionId, task.id(), businessAttempt);
         }

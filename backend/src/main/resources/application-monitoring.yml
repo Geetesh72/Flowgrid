@@ -1,0 +1,18 @@
+management:
+  tracing:
+    enabled: true
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: http://jaeger:4318/v1/traces
+spring:
+  main:
+    banner-mode: off
+logging:
+  structured:
+    format:
+      console: com.flowgrid.monitoring.SafeLog
+  level:
+    root: WARN
+    com.flowgrid: INFO

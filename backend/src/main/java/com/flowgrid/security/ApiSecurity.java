@@ -39,8 +39,11 @@ public class ApiSecurity {
 
     @Bean
     JwtDecoder decoder(@Value("${flowgrid.security.issuer}") String issuer,
-                       @Value("${flowgrid.security.audience}") String audience) {
-        var decoder = NimbusJwtDecoder.withJwkSetUri(issuer + "/protocol/openid-connect/certs").build();
+                       @Value("${flowgrid.security.audience}") String audience,
+                       @Value("${flowgrid.security.jwks:}") String jwks) {
+        // Inside Compose the public issuer stays identical but keys travel over the private network.
+        var decoder = NimbusJwtDecoder.withJwkSetUri(jwks.isBlank()
+                ? issuer + "/protocol/openid-connect/certs" : jwks).build();
         decoder.setJwtValidator(validators(issuer, audience));
         return decoder;
     }

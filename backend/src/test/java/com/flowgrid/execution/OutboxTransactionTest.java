@@ -19,6 +19,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OutboxTransactionTest extends PostgresExecutionFixture {
     @Autowired TransactionTemplate tx;
 
+    private double count(String change) {
+        return meters.get("flowgrid.transitions").tag("change", change).counter().count();
+    }
+
     private UUID start() {
         var definition = new WorkflowDefinition(UUID.randomUUID().toString(), "Example", 1,
                 List.of(new WorkflowTask("payment", List.of()), new WorkflowTask("invoice", List.of("payment"))),
@@ -34,6 +38,8 @@ class OutboxTransactionTest extends PostgresExecutionFixture {
     @Test
     void rollbackRestoresClaimAndRemovesEventsEvenAfterFinalization() {
         UUID id = start();
+        double failed = count("TASK_FAILED");
+        double successes = count("TASK_SUCCEEDED");
         var payment = executions.claim("worker", 15000, 3).orElseThrow();
         assertThat(events(id)).containsExactly("WORKFLOW_STARTED");
         tx.executeWithoutResult(transaction -> {
@@ -43,11 +49,13 @@ class OutboxTransactionTest extends PostgresExecutionFixture {
             transaction.setRollbackOnly();
         });
         assertThat(events(id)).containsExactly("WORKFLOW_STARTED");
+        assertThat(count("TASK_FAILED")).isEqualTo(failed);
         assertThat(executions.snapshot(id).orElseThrow().status()).isEqualTo(WorkflowStatus.RUNNING);
         assertThat(executions.complete(payment, null)).isTrue();
         var invoice = executions.claim("worker", 15000, 3).orElseThrow();
         assertThat(executions.complete(invoice, null)).isTrue();
         assertThat(executions.complete(invoice, null)).isFalse();
+        assertThat(count("TASK_SUCCEEDED")).isEqualTo(successes + 2);
         assertThat(events(id)).containsExactlyInAnyOrder("WORKFLOW_STARTED", "TASK_SUCCEEDED",
                 "TASK_SUCCEEDED", "WORKFLOW_SUCCEEDED");
     }
@@ -55,6 +63,10 @@ class OutboxTransactionTest extends PostgresExecutionFixture {
     @Test
     void leaseFencingSuppressesStaleTransitionsAndRecoveryFailureIsAudited() {
         UUID id = start();
+        double retries = count("RETRY_SCHEDULED");
+        double recovered = count("LEASE_RECOVERED");
+        double exhausted = count("RECOVERY_EXHAUSTED");
+        double failed = count("WORKFLOW_FAILED");
         var lost = executions.claim("lost", 15000, 2).orElseThrow();
         jdbc.update("UPDATE task_executions SET lease_until=clock_timestamp() WHERE claim_token=?", lost.token());
         var owner = executions.claim("owner", 15000, 2).orElseThrow();
@@ -69,6 +81,10 @@ class OutboxTransactionTest extends PostgresExecutionFixture {
         var last = executions.claim("last", 15000, 1).orElseThrow();
         jdbc.update("UPDATE task_executions SET lease_until=clock_timestamp() WHERE claim_token=?", last.token());
         assertThat(executions.claim("again", 15000, 1)).isEmpty();
+        assertThat(count("RETRY_SCHEDULED")).isEqualTo(retries + 1);
+        assertThat(count("LEASE_RECOVERED")).isEqualTo(recovered + 1);
+        assertThat(count("RECOVERY_EXHAUSTED")).isEqualTo(exhausted + 1);
+        assertThat(count("WORKFLOW_FAILED")).isEqualTo(failed + 1);
         assertThat(events(id)).containsExactlyInAnyOrder("WORKFLOW_STARTED", "TASK_RETRY_SCHEDULED",
                 "TASK_FAILED", "TASK_SKIPPED", "WORKFLOW_FAILED");
     }

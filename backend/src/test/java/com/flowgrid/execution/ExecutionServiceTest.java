@@ -38,7 +38,7 @@ class ExecutionServiceTest extends PostgresExecutionFixture {
     }
 
     private void engine(int workers, TaskHandler handler) {
-        service = new ExecutionService(executions, handler, workers, 4, 10, 10000, 3);
+        service = new ExecutionService(metrics, traces, executions, handler, workers, 4, 10, 10000, 3);
     }
 
     private WorkflowExecution.Snapshot finished(UUID id, WorkflowStatus status) {
@@ -219,7 +219,7 @@ class ExecutionServiceTest extends PostgresExecutionFixture {
     @Test
     void illegalTransitionsCannotReopenOrCompleteTasksTwice() {
         var id = executions.create(definition(task("a"), task("b", "a")), 4);
-        var pending = new ExecutionRepository.Claim(id, task("b", "a"), "worker", UUID.randomUUID(), 1);
+        var pending = new ExecutionRepository.Claim(id, task("b", "a"), "worker", UUID.randomUUID(), 1, 1);
         assertThat(executions.complete(pending, null)).isFalse();
         var first = executions.claim("worker", 10000, 3).orElseThrow();
         assertThat(executions.complete(first, null)).isTrue();

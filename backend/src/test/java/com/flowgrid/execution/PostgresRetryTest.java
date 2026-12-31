@@ -66,7 +66,7 @@ class PostgresRetryTest extends PostgresExecutionFixture {
     }
 
     private ExecutionService scheduler(TaskHandler handler) {
-        return new ExecutionService(executions, handler, 1, 1, 20, 15000, 2);
+        return new ExecutionService(metrics, traces, executions, handler, 1, 1, 20, 15000, 2);
     }
 
     @Test

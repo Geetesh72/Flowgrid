@@ -1,3 +1,4 @@
+import { Permission } from "./auth/Guard";
 import { Link } from "react-router-dom";
 import {
   BarChart,
@@ -127,10 +128,12 @@ export default function Overview() {
         title="Overview"
         subtitle="Workflow inventory and recent execution health."
       >
-        <Link className="btn primary" to="/workflows/new">
-          <Plus />
-          New workflow
-        </Link>
+        <Permission role="DEVELOPER">
+          <Link className="btn primary" to="/workflows/new">
+            <Plus />
+            New workflow
+          </Link>
+        </Permission>
       </Title>
       <div className="spread mb-3">
         <h2>Workspace snapshot</h2>

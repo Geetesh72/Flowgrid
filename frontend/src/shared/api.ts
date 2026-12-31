@@ -1,3 +1,4 @@
+import { accessToken, rejected } from "../auth/session";
 export type Task = { id: string; dependsOn: string[] };
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };
@@ -66,11 +67,17 @@ export class Problem extends Error {
   }
 }
 async function request(path: string, options?: RequestInit) {
+  const token = await accessToken();
+  const headers = new Headers(options?.headers);
+  headers.set("Authorization", "Bearer " + token);
   let response: Response;
   try {
     response = await fetch("/api/v1" + path, {
       signal: AbortSignal.timeout(15000),
       ...options,
+      headers,
+      redirect: "error",
+      credentials: "omit",
     });
   } catch {
     throw new Problem(
@@ -79,6 +86,7 @@ async function request(path: string, options?: RequestInit) {
     );
   }
   if (!response.ok) {
+    rejected(response.status, token);
     const body = await response.json().catch(() => null);
     throw new Problem(
       response.status,

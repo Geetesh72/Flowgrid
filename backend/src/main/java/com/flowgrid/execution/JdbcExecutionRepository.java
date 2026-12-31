@@ -12,18 +12,21 @@ import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 import com.flowgrid.execution.WorkflowExecution.Snapshot;
 import com.flowgrid.execution.WorkflowExecution.TaskSnapshot;
+import com.flowgrid.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcExecutionRepository implements ExecutionRepository {
+    private final TenantScope tenant;
     private final JdbcTemplate jdbc;
 
     private final RetryPolicy defaults;
 
-    public JdbcExecutionRepository(JdbcTemplate jdbc, RetryPolicy defaults) {
+    public JdbcExecutionRepository(TenantScope tenant, JdbcTemplate jdbc, RetryPolicy defaults) {
         this.defaults = defaults;
+        this.tenant = tenant;
         this.jdbc = jdbc;
     }
 
@@ -43,26 +46,27 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """, Integer.class);
         if (active >= capacity) throw new ExecutionService.CapacityExceededException();
 
+        String owner = tenant.id();
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO workflow_executions(id, workflow_id, version, retry_limit, initial_delay_ms,
+                INSERT INTO workflow_executions(tenant_id, id, workflow_id, version, retry_limit, initial_delay_ms,
                                                 multiplier, max_delay_ms, jitter)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, owner, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
                 policy.multiplier(), policy.maxDelayMs(), policy.jitter());
         jdbc.update("""
                 INSERT INTO task_executions(execution_id, task_id, position)
                 SELECT ?, task->>'id', ordinal
                 FROM workflow_versions v, jsonb_array_elements(v.tasks) WITH ORDINALITY AS t(task, ordinal)
-                WHERE v.workflow_id = ? AND v.version = ?
-                """, id, definition.id(), definition.version());
+                WHERE v.tenant_id = ? AND v.workflow_id = ? AND v.version = ?
+                """, id, owner, definition.id(), definition.version());
         jdbc.update("""
                 INSERT INTO task_dependencies(execution_id, task_id, prerequisite_id, position)
                 SELECT ?, task->>'id', prerequisite, ordinal
                 FROM workflow_versions v, jsonb_array_elements(v.tasks) AS t(task),
                      jsonb_array_elements_text(task->'dependsOn') WITH ORDINALITY AS d(prerequisite, ordinal)
-                WHERE v.workflow_id = ? AND v.version = ?
-                """, id, definition.id(), definition.version());
+                WHERE v.tenant_id = ? AND v.workflow_id = ? AND v.version = ?
+                """, id, owner, definition.id(), definition.version());
         return id;
     }
 
@@ -73,7 +77,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT e.*, t.task_id, t.status AS task_status, t.attempt_count, t.business_attempt, t.next_attempt_at,
                        t.started_at AS task_start, t.finished_at AS task_finish, t.failure_reason AS task_reason
                 FROM workflow_executions e JOIN task_executions t ON t.execution_id = e.id
-                WHERE e.id = ? ORDER BY t.position
+                WHERE e.tenant_id=? AND e.id = ? ORDER BY t.position
                 """, rs -> {
             if (!rs.next()) return Optional.empty();
             String workflow = rs.getString("workflow_id");
@@ -91,7 +95,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                         rs.getString("task_reason")));
             } while (rs.next());
             return Optional.of(new Snapshot(id, workflow, version, status, created, started, finished, reason, tasks));
-        }, id);
+        }, tenant.id(), id);
     }
 
     private static Instant time(ResultSet rs, String column) throws SQLException {

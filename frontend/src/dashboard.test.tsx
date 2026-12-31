@@ -22,6 +22,12 @@ import {
 } from "./workflows/validation";
 import { Workflows } from "./workflows/Workflows";
 
+vi.mock("./auth/session", () => ({
+  accessToken: async () => "test",
+  rejected: vi.fn(),
+  useSession: () => ({ roles: ["ADMIN"] }),
+  may: () => true,
+}));
 vi.mock("./workflows/Graph", () => ({ default: () => null }));
 const task = { id: "source", dependsOn: [] };
 const workflow: Workflow = {

@@ -1,0 +1,11 @@
+-- Explicit local opt-in after Flyway startup. Never reassign an existing identity.
+INSERT INTO tenant_memberships(issuer, subject, tenant_id) VALUES
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000001', 'demo-north'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000002', 'demo-north'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000003', 'demo-north'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000004', 'demo-north'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000005', 'demo-south'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000006', 'demo-south'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000007', 'demo-south'),
+    ('http://127.0.0.1:8180/realms/flowgrid', '5201d247-776f-467b-ad67-000000000008', 'demo-south')
+ON CONFLICT (issuer, subject) DO NOTHING;

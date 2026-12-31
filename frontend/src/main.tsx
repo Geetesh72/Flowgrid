@@ -1,3 +1,5 @@
+import { Guard, Permission } from "./auth/Guard";
+import { initialize, logout, useSession } from "./auth/session";
 import { lazy, StrictMode, Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -8,12 +10,7 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
-import {
-  QueryClient,
-  QueryClientProvider,
-  useIsFetching,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ChevronRight,
@@ -43,10 +40,9 @@ const links = [
   { to: "/workflows", label: "Workflows", Icon: Workflow },
   { to: "/executions", label: "Executions", Icon: Activity },
 ];
-const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, staleTime: 3000 } },
-});
+void initialize();
 function App() {
+  const { name } = useSession();
   const [dark, setDark] = useState(() => localStorage.theme === "dark");
   const [open, setOpen] = useState(false);
   const query = useQueryClient();
@@ -86,7 +82,11 @@ function App() {
             </NavLink>
           ))}
         </nav>
-        <div className="local">
+        <div className="mt-auto mb-3 truncate" title={name}>
+          {name}
+        </div>
+        <button onClick={logout}>Sign out</button>
+        <div className="local" style={{ marginTop: 12 }}>
           <Monitor />
           <div>
             <strong>Local environment</strong>
@@ -134,14 +134,25 @@ function App() {
             <Routes>
               <Route path="/" element={<Overview />} />
               <Route path="/workflows" element={<Workflows />} />
-              <Route path="/workflows/new" element={<Editor />} />
+              <Route
+                path="/workflows/new"
+                element={
+                  <Permission role="DEVELOPER" route>
+                    <Editor />
+                  </Permission>
+                }
+              />
               <Route
                 path="/workflows/:id/versions/:version"
                 element={<VersionView />}
               />
               <Route
                 path="/workflows/:id/versions/:version/edit"
-                element={<VersionView edit />}
+                element={
+                  <Permission role="DEVELOPER" route>
+                    <VersionView edit />
+                  </Permission>
+                }
               />
               <Route path="/executions" element={<Executions />} />
               <Route path="/executions/:executionId" element={<Detail />} />
@@ -160,10 +171,10 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <QueryClientProvider client={client}>
+    <Guard>
       <BrowserRouter>
         <App />
       </BrowserRouter>
-    </QueryClientProvider>
+    </Guard>
   </StrictMode>,
 );

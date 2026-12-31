@@ -4,7 +4,11 @@ import tailwindcss from "@tailwindcss/vite";
 const local = {
   host: "127.0.0.1",
   strictPort: true,
-  proxy: { "/api": "http://127.0.0.1:8080" },
+  cors: false,
+  port: 5173,
+  proxy: {
+    "/api": "http://127.0.0.1:" + (process.env.FLOWGRID_API_PORT || "8080"),
+  },
 };
 export default defineConfig({
   plugins: [react(), tailwindcss()],

@@ -1,3 +1,4 @@
+import { Permission } from "../auth/Guard";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,10 +32,12 @@ export function Workflows() {
         title="Workflows"
         subtitle="Latest versions of registered workflows."
       >
-        <Link className="btn primary" to="/workflows/new">
-          <Plus />
-          New workflow
-        </Link>
+        <Permission role="DEVELOPER">
+          <Link className="btn primary" to="/workflows/new">
+            <Plus />
+            New workflow
+          </Link>
+        </Permission>
       </Title>
       <section className="panel">
         <label className="search">
@@ -231,20 +234,26 @@ function Definition({ workflow: w }: { workflow: Workflow }) {
           </>
         }
       >
-        <Link className="btn" to={path + "/edit"}>
-          <Plus />
-          New version
-        </Link>
-        <button
-          className="primary"
-          aria-expanded={launch}
-          onClick={() => set(!launch)}
-        >
-          <Play />
-          Run workflow
-        </button>
+        <Permission role="DEVELOPER">
+          <Link className="btn" to={path + "/edit"}>
+            <Plus />
+            New version
+          </Link>
+        </Permission>
+        <Permission role="OPERATOR">
+          <button
+            className="primary"
+            aria-expanded={launch}
+            onClick={() => set(!launch)}
+          >
+            <Play />
+            Run workflow
+          </button>
+        </Permission>
       </Title>
-      {launch && <Launch workflow={w} />}
+      <Permission role="OPERATOR">
+        {launch && <Launch workflow={w} />}
+      </Permission>
       <section className="panel mb-5">
         <div className="spread mb-4">
           <h2>Task graph · {w.tasks.length}</h2>

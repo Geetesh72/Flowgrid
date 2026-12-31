@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 @JdbcTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
-@Import({JdbcWorkflowRepository.class, JdbcExecutionRepository.class})
+@Import({com.flowgrid.FixtureTenant.class, JdbcWorkflowRepository.class, JdbcExecutionRepository.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 abstract class PostgresExecutionFixture {
     @Autowired JdbcTemplate jdbc;

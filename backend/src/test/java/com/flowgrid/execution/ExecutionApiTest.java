@@ -22,7 +22,7 @@ import static org.awaitility.Awaitility.await;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"flowgrid.execution.workers=1", "flowgrid.execution.max-active=1"})
 @Timeout(15)
-class ExecutionApiTest {
+class ExecutionApiTest extends com.flowgrid.AuthenticatedApi {
     private static final String BASE = "/api/v1/workflows";
     private static final String START = BASE + "/demo/versions/1/executions";
     private static final String GET = "/api/v1/executions/";

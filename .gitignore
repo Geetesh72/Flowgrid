@@ -113,3 +113,7 @@ temp/
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
 /docs/
 /.private/
+
+# GitHub review form only
+!/.github/pull_request_template.md
+/performance/__pycache__/

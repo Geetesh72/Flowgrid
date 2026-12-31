@@ -1,0 +1,89 @@
+{
+  "realm": "flowgrid",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "ADMIN"
+      },
+      {
+        "name": "DEVELOPER"
+      },
+      {
+        "name": "OPERATOR"
+      },
+      {
+        "name": "VIEWER"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "perf-a",
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "secret": "${PERF_A}",
+      "protocolMappers": [
+        {
+          "name": "flowgrid-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "flowgrid-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "perf-b",
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "secret": "${PERF_B}",
+      "protocolMappers": [
+        {
+          "name": "flowgrid-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "flowgrid-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-perf-a",
+      "enabled": true,
+      "serviceAccountClientId": "perf-a",
+      "realmRoles": [
+        "DEVELOPER",
+        "OPERATOR"
+      ]
+    },
+    {
+      "username": "service-account-perf-b",
+      "enabled": true,
+      "serviceAccountClientId": "perf-b",
+      "realmRoles": [
+        "DEVELOPER",
+        "OPERATOR"
+      ]
+    }
+  ]
+}

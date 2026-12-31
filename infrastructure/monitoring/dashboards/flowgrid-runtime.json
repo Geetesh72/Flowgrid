@@ -165,6 +165,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
+          "max": 1,
           "min": 0,
           "color": {
             "mode": "palette-classic"
@@ -342,6 +343,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
+          "max": 1,
           "min": 0,
           "color": {
             "mode": "palette-classic"

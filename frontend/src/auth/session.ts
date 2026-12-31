@@ -3,7 +3,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
 const keycloak = new Keycloak({
-  url: "http://127.0.0.1:8180",
+  url:
+    import.meta.env.MODE === "demo"
+      ? "http://127.0.0.1:38180"
+      : "http://127.0.0.1:8180",
   realm: "flowgrid",
   clientId: "flowgrid-console",
 });

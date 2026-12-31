@@ -1,0 +1,113 @@
+# FlowGrid
+
+FlowGrid is a local workflow orchestration engine with a Java backend and a React dashboard. Define tasks and their dependencies, run a specific workflow version, and inspect each task's progress, retries and audit history.
+
+## Try the order workflow
+
+What happens when a payment succeeds but the caller never receives the acknowledgement? The demo simulates that failure and retries the payment. You can check that two attempts produced one simulated charge before invoice and notification ran in parallel.
+
+```mermaid
+flowchart LR
+    V[Validate order] --> P[Payment]
+    P --> I[Invoice]
+    P --> N[Notification]
+```
+
+[Local setup](#run-locally) · [API example](#api-example) · [Measured behavior](#measured-behavior) · [Troubleshooting](#limits-and-troubleshooting)
+
+## Features
+
+- Create and version workflows using a visual editor or JSON.
+- Run independent tasks concurrently and recover interrupted work.
+- Follow retries, task outcomes and audit events in the console.
+- Manage access with tenant isolation and role-based permissions.
+- Inspect metrics and traces using local dashboards.
+
+## Technology
+
+| Area | Stack |
+|---|---|
+| Engine | Java 21, Spring Boot 3.5, Spring JDBC, Flyway, PostgreSQL 16 |
+| Console | React, strict TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, React Flow, Recharts |
+| Identity and messaging | Keycloak, Spring Security OAuth2 Resource Server, Apache Kafka in KRaft mode |
+| Operations | Actuator, Micrometer, OpenTelemetry, Prometheus, Grafana, Jaeger |
+| Verification | Maven Wrapper, JUnit, Testcontainers, Vitest, Playwright, k6, GitHub Actions |
+
+## Run locally
+
+Use a trusted development machine with Git, a POSIX shell, Java 21, Node.js 22.12+ with npm, Docker with Compose v2.24.4+ supporting environment secrets and `!override`, curl and OpenSSL. Allow roughly 6–8 GiB for Docker and several GiB of disk. Initial downloads require internet access. The automated walkthrough also needs Google Chrome. The separate performance lab requires Python 3.9+.
+
+Start Docker and run these commands from the repository root.
+
+```sh
+(cd backend && ./mvnw -B -ntp verify)
+(cd frontend && npm ci --no-audit --no-fund)
+sh demo/run.sh up
+sh demo/run.sh ui
+```
+
+The demo uses the packaged jar, creates independent Compose volumes under project `flowgrid-demo`, provisions two tenants and deliberately simulates a lost first payment acknowledgement. Leave Vite running. Open [FlowGrid](http://127.0.0.1:35173) using the exact loopback origin. Sign in as `north-admin` with the value of `FLOWGRID_NORTH_ADMIN_PASSWORD` from the generated, ignored `.private/demo/demo.env`. Keep that file private and retain it with its volumes.
+
+In a second terminal at the repository root:
+
+```sh
+sh demo/run.sh check
+sh demo/run.sh proof
+```
+
+The first command drives Chrome through login, registration, versioning, execution, audit delivery, logout and a second tenant's denied lookup. The second queries the recent synthetic runs. Look for **two payment claims, one effect and seven audited events**. The overlap column comes from persisted task timestamps.
+
+Open [Grafana](http://127.0.0.1:33000) with the demo account `local-monitor` and the generated `GRAFANA_ADMIN_PASSWORD` from the same file. Select **FlowGrid → Workflow engine** to see retry activity. In [Jaeger](http://127.0.0.1:36686), select the `flowgrid` service to explore traces.
+
+Stop Vite with Ctrl+C and run `sh demo/run.sh down`. This preserves demo volumes. The standard Compose setup and the performance lab have separate configuration and credentials.
+
+## API example
+
+The following request bodies use the authenticated demo API at `http://127.0.0.1:38080/api/v1`. Send `Authorization: Bearer <access-token>` and `Content-Type: application/json`. The console obtains short-lived access tokens through Keycloak. The guided browser check exercises these calls without copying credentials into a shell.
+
+**Register** with `POST /workflows`. A successful response is 201 with a Location ending in `/workflows/order-demo/versions/1`.
+
+```json
+{
+  "id": "order-demo",
+  "name": "Order pipeline",
+  "tasks": [
+    {"id": "validate", "dependsOn": []},
+    {"id": "payment", "dependsOn": ["validate"]},
+    {"id": "invoice", "dependsOn": ["payment"]},
+    {"id": "notification", "dependsOn": ["payment"]}
+  ]
+}
+```
+
+**Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults or supply the complete run policy below.
+
+```json
+{
+  "retryPolicy": {
+    "maxAttempts": 3,
+    "initialDelayMs": 4000,
+    "multiplier": 2,
+    "maxDelayMs": 30000,
+    "jitter": 0
+  }
+}
+```
+
+A 202 response contains `executionId` and a Location for polling. A repeated start creates another execution. Follow the original Location to observe retries.
+
+## Measured behavior
+
+In a local [k6 test series](performance/workflows.js), all 1,637 accepted four-task workflows completed. A 30-second, eight-user run completed 9.14 workflows/s with an 8.36 ms mixed HTTP P95. Server-side workflow P95 was 887 ms. During a separate spike, 262 of 392 starts were rejected at capacity. These measurements use a synthetic 100 ms task handler and a single machine.
+
+## Limits and troubleshooting
+
+FlowGrid is a local engineering project. It runs simulated tasks, uses single-node infrastructure and assumes a trusted Docker host. At-least-once execution requires provider-specific deduplication or reconciliation. The demo is unsuitable for public exposure or real payments.
+
+| Symptom | First check |
+|---|---|
+| Port in use | Check `docker ps` and local listeners. The demo needs 35173, 38080, 38180, 33000, 39090 and 36686. Stop only the conflicting service you own. |
+| Login fails | Use the exact origin `http://127.0.0.1:35173`. Check [API health](http://127.0.0.1:38080/actuator/health) and use the credentials that initialized this demo volume. |
+| npm reports ENOTEMPTY | Stop the relevant Vite process and retry `npm ci` in a clean checkout with the lockfile intact. |
+| Timeline trails a successful run | Refresh from the start. Inspect the outbox and Kafka panels before starting another execution. |
+| Empty or unstable charts | Check [Prometheus targets](http://127.0.0.1:39090/targets) and allow multiple five-second scrapes. Short tasks can finish between samples. |

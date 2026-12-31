@@ -1,0 +1,27 @@
+# Layer only through lab.py with a fresh project name and generated realm.
+services:
+  postgres:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+  keycloak:
+    ports: !override ["127.0.0.1:28180:8080"]
+    environment:
+      KC_HOSTNAME: http://127.0.0.1:28180
+      PERF_A: ${PERF_A:?}
+      PERF_B: ${PERF_B:?}
+    volumes: !override
+      - keycloakdata:/opt/keycloak/data
+      - ../performance/realm.json:/opt/keycloak/data/import/flowgrid-realm.json:ro
+  api:
+    ports: !override ["127.0.0.1:28080:8080"]
+    environment:
+      FLOWGRID_SECURITY_ISSUER: http://127.0.0.1:28180/realms/flowgrid
+      FLOWGRID_EXECUTION_WORKERS: ${PERF_WORKERS:-4}
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "10"
+  prometheus:
+    ports: !override ["127.0.0.1:29090:9090"]
+  grafana:
+    ports: !override ["127.0.0.1:23000:3000"]
+  jaeger:
+    ports: !override ["127.0.0.1:26686:16686"]

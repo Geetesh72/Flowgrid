@@ -54,8 +54,13 @@ public class ExecutionService implements AutoCloseable {
     }
 
     public UUID start(WorkflowDefinition definition) {
+        return start(definition, null);
+    }
+
+    public UUID start(WorkflowDefinition definition, RetryPolicy override) {
         if (closing) throw new CapacityExceededException();
-        return repository.create(definition, capacity);
+        return override == null ? repository.create(definition, capacity)
+                : repository.create(definition, capacity, override);
     }
 
     public WorkflowExecution.Snapshot get(UUID id) {

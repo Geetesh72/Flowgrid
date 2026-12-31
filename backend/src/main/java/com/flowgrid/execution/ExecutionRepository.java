@@ -13,6 +13,7 @@ interface ExecutionRepository {
     }
 
     UUID create(WorkflowDefinition definition, int capacity);
+    UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy);
     Optional<WorkflowExecution.Snapshot> snapshot(UUID id);
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);

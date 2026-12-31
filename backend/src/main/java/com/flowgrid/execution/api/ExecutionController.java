@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.flowgrid.api.PageQuery;
 import com.flowgrid.events.AuditHistory;
 import com.flowgrid.execution.ExecutionQueries;
+import com.flowgrid.execution.RetryPolicy;
 import com.flowgrid.execution.WorkflowStatus;
 import com.flowgrid.definition.WorkflowDefinitionService;
 import com.flowgrid.execution.ExecutionService;
@@ -33,8 +34,9 @@ public class ExecutionController {
     }
 
     @PostMapping("/workflows/{id}/versions/{version}/executions")
-    ResponseEntity<AcceptedExecution> start(@PathVariable String id, @PathVariable int version) {
-        UUID executionId = executions.start(definitions.get(id, version));
+    ResponseEntity<AcceptedExecution> start(@PathVariable String id, @PathVariable int version,
+                                             @RequestBody(required = false) StartRequest options) {
+        UUID executionId = executions.start(definitions.get(id, version), options == null ? null : options.policy());
         return ResponseEntity.accepted().location(URI.create("/api/v1/executions/" + executionId))
                 .body(new AcceptedExecution(executionId));
     }
@@ -66,6 +68,35 @@ public class ExecutionController {
         var page = PageQuery.parse(params);
         var rows = history.events(executionId, page.uuidCursor(), page.limit() + 1);
         return page.response(rows, row -> row.path("eventId").asText());
+    }
+
+    // Reject partial policies and numeric coercions before applying the domain bounds.
+    record StartRequest(JsonNode retryPolicy) {
+        RetryPolicy policy() {
+            if (retryPolicy == null || !retryPolicy.isObject() || retryPolicy.size() != 5
+                    || !integer("maxAttempts") || !integer("initialDelayMs") || !integer("maxDelayMs")
+                    || !retryPolicy.path("multiplier").isNumber() || !retryPolicy.path("jitter").isNumber()) {
+                throw new IllegalArgumentException("Supply all five numeric retryPolicy settings.");
+            }
+            return new RetryPolicy(retryPolicy.get("maxAttempts").intValue(),
+                    retryPolicy.get("initialDelayMs").longValue(), retryPolicy.get("multiplier").doubleValue(),
+                    retryPolicy.get("maxDelayMs").longValue(), retryPolicy.get("jitter").doubleValue());
+        }
+
+        private boolean integer(String key) {
+            return retryPolicy.path(key).isIntegralNumber() && retryPolicy.get(key).canConvertToInt();
+        }
+    }
+
+    @GetMapping("/executions/{executionId}/attempts")
+    ResponseEntity<List<ExecutionQueries.Attempt>> attempts(@PathVariable UUID executionId,
+                                                           @RequestParam MultiValueMap<String, String> params) {
+        var page = PageQuery.parse(params, "taskId");
+        String task = params.getFirst("taskId");
+        if (task == null) throw new IllegalArgumentException("taskId is required");
+        int after = page.cursor() == null ? 0 : PageQuery.positive(page.cursor(), "cursor");
+        var rows = queries.attempts(executionId, task, after, page.limit() + 1);
+        return page.response(rows, row -> Integer.toString(row.claimNumber()));
     }
 
     record AcceptedExecution(UUID executionId) {}

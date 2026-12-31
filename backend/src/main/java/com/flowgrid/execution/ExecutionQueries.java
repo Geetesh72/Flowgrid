@@ -8,14 +8,17 @@ import java.util.List;
 import java.util.UUID;
 
 import com.flowgrid.definition.WorkflowDefinition;
+import com.flowgrid.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class ExecutionQueries {
+    private final TenantScope tenant;
     private final JdbcTemplate jdbc;
 
-    public ExecutionQueries(JdbcTemplate jdbc) {
+    public ExecutionQueries(TenantScope tenant, JdbcTemplate jdbc) {
+        this.tenant = tenant;
         this.jdbc = jdbc;
     }
 
@@ -27,8 +30,8 @@ public class ExecutionQueries {
                           Instant finishedAt, String outcome, String failureReason, Instant nextAttemptAt) {}
 
     public List<Attempt> attempts(UUID execution, String task, int after, int limit) {
-        if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM workflow_executions WHERE id=?)",
-                Boolean.class, execution)) throw new ExecutionService.ExecutionNotFoundException();
+        if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM workflow_executions WHERE tenant_id=? AND id=?)",
+                Boolean.class, tenant.id(), execution)) throw new ExecutionService.ExecutionNotFoundException();
         if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM task_executions WHERE execution_id=? AND task_id=?)",
                 Boolean.class, execution, task)) throw new IllegalArgumentException("Unknown taskId for this execution");
         return jdbc.query("""
@@ -43,8 +46,9 @@ public class ExecutionQueries {
     }
 
     public List<Summary> list(String workflowId, Integer version, WorkflowStatus status, UUID cursor, int limit) {
-        var predicate = new StringBuilder(" WHERE true");
+        var predicate = new StringBuilder(" WHERE e.tenant_id=?");
         var args = new ArrayList<Object>();
+        args.add(tenant.id());
         if (workflowId != null) {
             WorkflowDefinition.validateId(workflowId);
             predicate.append(" AND e.workflow_id=?");
@@ -72,7 +76,7 @@ public class ExecutionQueries {
                 SELECT e.id, e.workflow_id, e.version, v.name, e.status, e.created_at,
                        e.started_at, e.finished_at, e.failure_reason
                 FROM workflow_executions e JOIN workflow_versions v
-                  ON e.workflow_id=v.workflow_id AND e.version=v.version
+                  ON e.tenant_id=v.tenant_id AND e.workflow_id=v.workflow_id AND e.version=v.version
                 """ + predicate + " ORDER BY e.created_at DESC, e.id DESC LIMIT ?",
                 (rs, row) -> new Summary(rs.getObject("id", UUID.class), rs.getString("workflow_id"),
                         rs.getInt("version"), rs.getString("name"), WorkflowStatus.valueOf(rs.getString("status")),

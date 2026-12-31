@@ -27,6 +27,6 @@ class HealthEndpointTest {
     @Test
     void environmentEndpointIsNotExposed() {
         var response = restTemplate.getForEntity("/actuator/env", String.class);
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }

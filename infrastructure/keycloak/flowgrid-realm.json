@@ -1,0 +1,212 @@
+{
+  "realm": "flowgrid",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "ADMIN"
+      },
+      {
+        "name": "DEVELOPER"
+      },
+      {
+        "name": "OPERATOR"
+      },
+      {
+        "name": "VIEWER"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "flowgrid-console",
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:5173/"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:5173/"
+      },
+      "protocolMappers": [
+        {
+          "name": "flowgrid-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "flowgrid-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "5201d247-776f-467b-ad67-000000000001",
+      "username": "north-admin",
+      "firstName": "north",
+      "lastName": "ADMIN",
+      "email": "north-admin@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "ADMIN"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_NORTH_ADMIN_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000002",
+      "username": "north-developer",
+      "firstName": "north",
+      "lastName": "DEVELOPER",
+      "email": "north-developer@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "DEVELOPER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_NORTH_DEVELOPER_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000003",
+      "username": "north-operator",
+      "firstName": "north",
+      "lastName": "OPERATOR",
+      "email": "north-operator@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "OPERATOR"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_NORTH_OPERATOR_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000004",
+      "username": "north-viewer",
+      "firstName": "north",
+      "lastName": "VIEWER",
+      "email": "north-viewer@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "VIEWER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_NORTH_VIEWER_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000005",
+      "username": "south-admin",
+      "firstName": "south",
+      "lastName": "ADMIN",
+      "email": "south-admin@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "ADMIN"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_SOUTH_ADMIN_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000006",
+      "username": "south-developer",
+      "firstName": "south",
+      "lastName": "DEVELOPER",
+      "email": "south-developer@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "DEVELOPER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_SOUTH_DEVELOPER_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000007",
+      "username": "south-operator",
+      "firstName": "south",
+      "lastName": "OPERATOR",
+      "email": "south-operator@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "OPERATOR"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_SOUTH_OPERATOR_PASSWORD}"
+        }
+      ]
+    },
+    {
+      "id": "5201d247-776f-467b-ad67-000000000008",
+      "username": "south-viewer",
+      "firstName": "south",
+      "lastName": "VIEWER",
+      "email": "south-viewer@example.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "VIEWER"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "temporary": false,
+          "value": "${FLOWGRID_SOUTH_VIEWER_PASSWORD}"
+        }
+      ]
+    }
+  ]
+}

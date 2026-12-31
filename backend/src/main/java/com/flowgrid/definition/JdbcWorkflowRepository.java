@@ -8,16 +8,19 @@ import java.util.Optional;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flowgrid.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcWorkflowRepository implements WorkflowRepository {
+    private final TenantScope tenant;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
 
-    public JdbcWorkflowRepository(JdbcTemplate jdbc, ObjectMapper json) {
+    public JdbcWorkflowRepository(TenantScope tenant, JdbcTemplate jdbc, ObjectMapper json) {
+        this.tenant = tenant;
         this.jdbc = jdbc;
         this.json = json;
     }
@@ -25,8 +28,8 @@ public class JdbcWorkflowRepository implements WorkflowRepository {
     @Override
     @Transactional
     public boolean insert(WorkflowDefinition definition) {
-        if (jdbc.update("INSERT INTO workflows(id) VALUES (?) ON CONFLICT (id) DO NOTHING",
-                definition.id()) == 0) return false;
+        if (jdbc.update("INSERT INTO workflows(tenant_id,id) VALUES (?,?) ON CONFLICT (tenant_id,id) DO NOTHING",
+                tenant.id(), definition.id()) == 0) return false;
         writeVersion(definition);
         return true;
     }
@@ -35,11 +38,11 @@ public class JdbcWorkflowRepository implements WorkflowRepository {
     @Transactional
     public WorkflowDefinition append(WorkflowDefinition.Content content, int expectedBaseVersion) {
         // Separate statements are important: READ COMMITTED sees the previous writer after waiting.
-        if (jdbc.queryForList("SELECT id FROM workflows WHERE id=? FOR UPDATE", String.class, content.id()).isEmpty()) {
+        if (jdbc.queryForList("SELECT id FROM workflows WHERE tenant_id=? AND id=? FOR UPDATE", String.class, tenant.id(), content.id()).isEmpty()) {
             throw new WorkflowDefinitionService.WorkflowNotFoundException();
         }
-        int current = jdbc.queryForObject("SELECT max(version) FROM workflow_versions WHERE workflow_id=?",
-                Integer.class, content.id());
+        int current = jdbc.queryForObject("SELECT max(version) FROM workflow_versions WHERE tenant_id=? AND workflow_id=?",
+                Integer.class, tenant.id(), content.id());
         if (current != expectedBaseVersion || current == Integer.MAX_VALUE) {
             throw new WorkflowDefinitionService.StaleVersionException();
         }
@@ -51,9 +54,9 @@ public class JdbcWorkflowRepository implements WorkflowRepository {
     private void writeVersion(WorkflowDefinition definition) {
         try {
             jdbc.update("""
-                    INSERT INTO workflow_versions(workflow_id, version, name, tasks, created_at)
-                    VALUES (?, ?, ?, ?::jsonb, ?)
-                    """, definition.id(), definition.version(), definition.name(),
+                    INSERT INTO workflow_versions(tenant_id, workflow_id, version, name, tasks, created_at)
+                    VALUES (?, ?, ?, ?, ?::jsonb, ?)
+                    """, tenant.id(), definition.id(), definition.version(), definition.name(),
                     json.writeValueAsString(definition.tasks()), Timestamp.from(definition.createdAt()));
         } catch (JsonProcessingException error) {
             throw new IllegalStateException("Cannot encode workflow tasks", error);
@@ -62,31 +65,31 @@ public class JdbcWorkflowRepository implements WorkflowRepository {
 
     @Override
     public List<WorkflowVersionSummary> history(String id, Integer before, int limit) {
-        Integer latest = jdbc.queryForObject("SELECT max(version) FROM workflow_versions WHERE workflow_id=?",
-                Integer.class, id);
+        Integer latest = jdbc.queryForObject("SELECT max(version) FROM workflow_versions WHERE tenant_id=? AND workflow_id=?",
+                Integer.class, tenant.id(), id);
         if (latest == null) throw new WorkflowDefinitionService.WorkflowNotFoundException();
         if (before != null && before > latest) throw new IllegalArgumentException("Unknown version cursor");
         // Version numbers are contiguous. Pin the upper bound even if a concurrent append commits.
         return jdbc.query("""
                 SELECT workflow_id, name, version, created_at, jsonb_array_length(tasks) AS task_count
-                FROM workflow_versions WHERE workflow_id=? AND version<=? ORDER BY version DESC LIMIT ?
+                FROM workflow_versions WHERE tenant_id=? AND workflow_id=? AND version<=? ORDER BY version DESC LIMIT ?
                 """, (rs, row) -> new WorkflowVersionSummary(rs.getString("workflow_id"), rs.getString("name"),
                 rs.getInt("version"), rs.getTimestamp("created_at").toInstant(), rs.getInt("task_count")),
-                id, before == null ? latest : before - 1, limit);
+                tenant.id(), id, before == null ? latest : before - 1, limit);
     }
 
     @Override
     public Optional<WorkflowDefinition> find(String id, int version) {
-        return jdbc.query("SELECT * FROM workflow_versions WHERE workflow_id = ? AND version = ?",
-                this::read, id, version).stream().findFirst();
+        return jdbc.query("SELECT * FROM workflow_versions WHERE tenant_id=? AND workflow_id = ? AND version = ?",
+                this::read, tenant.id(), id, version).stream().findFirst();
     }
 
     @Override
     public List<WorkflowDefinition> findAllByIdAscending() {
         return jdbc.query("""
-                SELECT DISTINCT ON (workflow_id COLLATE "C") * FROM workflow_versions
+                SELECT DISTINCT ON (workflow_id COLLATE "C") * FROM workflow_versions WHERE tenant_id=?
                 ORDER BY workflow_id COLLATE "C", version DESC
-                """, this::read);
+                """, this::read, tenant.id());
     }
 
     private WorkflowDefinition read(ResultSet rs, int row) throws SQLException {

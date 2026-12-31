@@ -7,16 +7,19 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flowgrid.execution.ExecutionService.ExecutionNotFoundException;
+import com.flowgrid.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class AuditHistory {
+    private final TenantScope tenant;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
 
-    public AuditHistory(JdbcTemplate jdbc, ObjectMapper mapper) {
+    public AuditHistory(TenantScope tenant, JdbcTemplate jdbc, ObjectMapper mapper) {
+        this.tenant = tenant;
         this.jdbc = jdbc;
         this.mapper = mapper;
     }
@@ -26,8 +29,8 @@ public class AuditHistory {
     }
 
     public List<JsonNode> events(UUID executionId, UUID cursor, int limit) {
-        if (!jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM workflow_executions WHERE id=?)",
-                Boolean.class, executionId)) throw new ExecutionNotFoundException();
+        if (!jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM workflow_executions WHERE tenant_id=? AND id=?)",
+                Boolean.class, tenant.id(), executionId)) throw new ExecutionNotFoundException();
         if (cursor == null) {
             return jdbc.query("""
                     SELECT payload FROM audit_events WHERE execution_id=? ORDER BY occurred_at, event_id LIMIT ?

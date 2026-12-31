@@ -34,6 +34,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+@org.springframework.context.annotation.Import(com.flowgrid.FixtureTenant.class)
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "flowgrid.events.enabled=true", "flowgrid.events.polling=false",
@@ -42,7 +43,7 @@ import static org.awaitility.Awaitility.await;
 })
 @DirtiesContext
 @Timeout(60)
-class KafkaAuditTest {
+class KafkaAuditTest extends com.flowgrid.AuthenticatedApi {
     @Container
     static final KafkaContainer kafka = new KafkaContainer("apache/kafka:3.9.1");
 

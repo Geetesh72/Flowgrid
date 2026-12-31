@@ -6,9 +6,9 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1366, height: 920 } });
 page.setDefaultTimeout(10000);
 const errors = [];
-page.on("pageerror", (e) => errors.push(e.message));
+page.on("pageerror", () => errors.push("Page error"));
 page.on("console", (msg) => {
-  if (msg.type() === "error") errors.push(msg.text().slice(0, 200));
+  if (msg.type() === "error") errors.push("Browser error");
 });
 const click = (name) => page.getByRole("button", { name, exact: true }).click();
 const link = (name) => page.getByRole("link", { name, exact: true }).click();
@@ -21,8 +21,37 @@ async function add(name, depends) {
   if (depends)
     await page.getByRole("checkbox", { name: depends, exact: true }).check();
 }
+const origin = "http://127.0.0.1:5173";
+async function signIn(tenant) {
+  const password =
+    process.env["FLOWGRID_" + tenant.toUpperCase() + "_ADMIN_PASSWORD"];
+  if (!password) throw new Error("Load the local environment first");
+  await page
+    .locator("main")
+    .getByRole("button", { name: "Sign in", exact: true })
+    .click();
+  await page.locator("#username").waitFor();
+  const auth = new URL(page.url());
+  assert.equal(auth.origin, "http://127.0.0.1:8180");
+  assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
+  await page.locator("#username").fill(tenant + "-admin");
+  await page.locator("#password").fill(password);
+  await page.locator("#kc-login").click();
+  await page.getByText(tenant + "-admin", { exact: true }).waitFor();
+}
 try {
-  await page.goto("http://127.0.0.1:5173/");
+  await page.goto(origin + "/");
+  await signIn("north");
+  assert.equal(
+    await page.evaluate(() =>
+      [localStorage, sessionStorage].some((storage) =>
+        Object.values(storage).some(
+          (value) => typeof value === "string" && value.includes("eyJ"),
+        ),
+      ),
+    ),
+    false,
+  );
   await link("New workflow");
   await page.getByLabel("Workflow ID").fill(id);
   await page.getByLabel("Workflow name").fill("Order pipeline");
@@ -51,10 +80,11 @@ try {
   await page.locator("h1 .SUCCEEDED").waitFor({ timeout: 20000 });
   await page.getByText("Attempt 2 · Claim 1").waitFor();
   await page.getByText("4 of 4 succeeded").waitFor();
-  for (
-    let i = 0;
-    i < 12 && (await page.locator(".timeline li").count()) < 7;
-    i++
+  // A cold Kafka consumer can join after the workflow is already terminal.
+  const deadline = Date.now() + 60_000;
+  while (
+    Date.now() < deadline &&
+    (await page.locator(".timeline li").count()) < 7
   ) {
     const loaded = page.waitForResponse((r) => r.url().includes("/events?"));
     await click("Refresh from start");
@@ -63,9 +93,11 @@ try {
       .waitForFunction(
         () => document.querySelectorAll(".timeline li").length === 7,
         null,
-        { timeout: 750 },
+        { timeout: 1500 },
       )
-      .catch(() => {});
+      .catch((error) => {
+        if (error.name !== "TimeoutError") throw error;
+      });
   }
   assert.equal(await page.locator(".timeline li").count(), 7);
   assert.equal(await page.locator(".react-flow__node .SUCCEEDED").count(), 4);
@@ -112,10 +144,34 @@ try {
     390,
   );
   assert.deepEqual(errors, []);
+  await page.setViewportSize({ width: 1366, height: 920 });
+  await click("Sign out");
+  await page.getByText("Sign in with your local Keycloak account.").waitFor();
+  await signIn("south");
+  const hidden = page.waitForResponse((r) =>
+    r.url().includes("/api/v1/workflows/" + id + "/versions/2"),
+  );
+  await page.goto(origin + "/workflows/" + id + "/versions/2/edit");
+  assert.equal((await hidden).status(), 404);
+  await page.getByText("Workflow version not found.").waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Create version" }).count(),
+    0,
+  );
+  console.log(
+    "Verified PKCE, sign out, south-admin isolation on known north workflow (404)",
+  );
 } catch (e) {
-  console.error(errors, (await page.locator("body").innerText()).slice(-900));
-  await shot("failure");
-  throw e;
+  console.error(
+    "Check failed",
+    e.name,
+    new URL(page.url()).pathname,
+    (await page.locator("h1, [role=alert], [role=status]").allTextContents())
+      .join(" ")
+      .slice(0, 125),
+    e.stack?.split("\n").find((l) => l.includes("smoke.mjs:")),
+  );
+  process.exitCode = 1;
 } finally {
   await browser.close();
 }

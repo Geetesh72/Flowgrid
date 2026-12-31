@@ -26,7 +26,7 @@ import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Timeout(25)
-class DashboardApiTest {
+class DashboardApiTest extends com.flowgrid.AuthenticatedApi {
     private static final String WORKFLOWS = "/api/v1/workflows";
     private static final String RUNS = "/api/v1/executions";
     private static final String NEXT = "X-Next-Cursor";
@@ -209,8 +209,8 @@ class DashboardApiTest {
         post(path, edit(1));
         for (int i = 1; i <= 26; i++) {
             jdbc.update("""
-                    INSERT INTO workflow_executions(id,workflow_id,version,status,created_at,started_at,finished_at)
-                    VALUES (?,'tied',?,?,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','2025-01-01T00:00:01Z')
+                    INSERT INTO workflow_executions(tenant_id,id,workflow_id,version,status,created_at,started_at,finished_at)
+                    VALUES ('demo-north',?,'tied',?,?,'2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','2025-01-01T00:00:01Z')
                     """, new UUID(0, i), i == 26 ? 2 : 1, i == 25 ? "FAILED" : "SUCCEEDED");
         }
         String query = RUNS + "?workflowId=tied";

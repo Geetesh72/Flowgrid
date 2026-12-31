@@ -17,7 +17,7 @@ import org.springframework.http.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class WorkflowApiTest {
+class WorkflowApiTest extends com.flowgrid.AuthenticatedApi {
     private static final String BASE = "/api/v1/workflows";
     private static final String ORDER = """
             {"id":"order","name":"Order","tasks":[

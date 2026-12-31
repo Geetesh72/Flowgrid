@@ -21,7 +21,8 @@ async function add(name, depends) {
   if (depends)
     await page.getByRole("checkbox", { name: depends, exact: true }).check();
 }
-const origin = "http://127.0.0.1:5173";
+const demo = process.env.FLOWGRID_DEMO === "1";
+const origin = demo ? "http://127.0.0.1:35173" : "http://127.0.0.1:5173";
 async function signIn(tenant) {
   const password =
     process.env["FLOWGRID_" + tenant.toUpperCase() + "_ADMIN_PASSWORD"];
@@ -32,7 +33,7 @@ async function signIn(tenant) {
     .click();
   await page.locator("#username").waitFor();
   const auth = new URL(page.url());
-  assert.equal(auth.origin, "http://127.0.0.1:8180");
+  assert.equal(auth.origin, demo ? "http://127.0.0.1:38180" : "http://127.0.0.1:8180");
   assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
   await page.locator("#username").fill(tenant + "-admin");
   await page.locator("#password").fill(password);

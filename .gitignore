@@ -112,6 +112,7 @@ temp/
 *.[mM][dD][xX]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
 /docs/
+/guide/
 /.private/
 
 # GitHub review form only

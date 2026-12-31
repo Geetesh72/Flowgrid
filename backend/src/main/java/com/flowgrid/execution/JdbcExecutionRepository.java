@@ -30,6 +30,12 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     @Override
     @Transactional
     public UUID create(WorkflowDefinition definition, int capacity) {
+        return create(definition, capacity, defaults);
+    }
+
+    @Override
+    @Transactional
+    public UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy) {
         // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
         jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
         int active = jdbc.queryForObject("""
@@ -42,8 +48,8 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 INSERT INTO workflow_executions(id, workflow_id, version, retry_limit, initial_delay_ms,
                                                 multiplier, max_delay_ms, jitter)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, definition.id(), definition.version(), defaults.maxAttempts(), defaults.initialDelayMs(),
-                defaults.multiplier(), defaults.maxDelayMs(), defaults.jitter());
+                """, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
+                policy.multiplier(), policy.maxDelayMs(), policy.jitter());
         jdbc.update("""
                 INSERT INTO task_executions(execution_id, task_id, position)
                 SELECT ?, task->>'id', ordinal

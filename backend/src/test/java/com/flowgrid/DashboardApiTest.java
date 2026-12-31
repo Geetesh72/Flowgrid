@@ -39,6 +39,9 @@ class DashboardApiTest {
         @Bean @Primary
         TaskHandler handler() {
             return (context, task) -> {
+                if (task.id().equals("retry") && context.businessAttempt() == 1) {
+                    throw new com.flowgrid.execution.RetryableTaskException("temporary");
+                }
                 if (task.id().equals("hold")) {
                     entered.countDown();
                     if (!release.await(12, SECONDS)) throw new TimeoutException();
@@ -267,5 +270,34 @@ class DashboardApiTest {
             problem(http.getForEntity(RUNS + "?" + query, JsonNode.class), HttpStatus.BAD_REQUEST);
         }
         problem(http.getForEntity(path + "?cursor=2", JsonNode.class), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void runPolicyAndPagedAttemptHistory() {
+        String start = register("policy", "retry") + "/1/executions";
+        String policy = """
+                {"retryPolicy":{"maxAttempts":2,"initialDelayMs":10,"maxDelayMs":20,"multiplier":1.5,"jitter":0}}
+                """;
+        problem(post(start, policy.replace(":2,", ":0,")), HttpStatus.BAD_REQUEST);
+        problem(post(start, policy.replace(":2,", ":1.5,")), HttpStatus.BAD_REQUEST);
+        problem(post(start, "{}"), HttpStatus.BAD_REQUEST);
+        var response = post(start, policy);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        String path = response.getHeaders().getLocation().toString();
+        await().atMost(5, SECONDS).until(() -> get(path).getBody().path("status").asText().equals("SUCCEEDED"));
+        String attempts = path + "/attempts?taskId=retry&limit=1";
+        var first = get(attempts);
+        assertThat(first.getHeaders().getFirst(NEXT)).isEqualTo("1");
+        assertThat(first.getBody().at("/0/outcome").asText()).isEqualTo("RETRY_SCHEDULED");
+        assertThat(first.getBody().get(0).size()).isEqualTo(8);
+        var last = get(attempts + "&cursor=1");
+        assertThat(last.getHeaders().getFirst(NEXT)).isNull();
+        assertThat(last.getBody().at("/0/businessAttempt").asInt()).isEqualTo(2);
+        assertThat(last.getBody().at("/0/outcome").asText()).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT retry_limit FROM workflow_executions WHERE id=?",
+                Integer.class, UUID.fromString(response.getBody().path("executionId").asText()))).isEqualTo(2);
+        problem(http.getForEntity(path + "/attempts", JsonNode.class), HttpStatus.BAD_REQUEST);
+        problem(http.getForEntity(RUNS + "/" + UUID.randomUUID() + "/attempts?taskId=a",
+                JsonNode.class), HttpStatus.NOT_FOUND);
     }
 }

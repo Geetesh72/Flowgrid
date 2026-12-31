@@ -24,6 +24,9 @@ class WorkflowErrors {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail malformed(jakarta.servlet.http.HttpServletRequest request) {
+        if (request.getRequestURI().endsWith("/executions")) {
+            return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Expected a JSON retryPolicy object.");
+        }
         if (request.getRequestURI().endsWith("/versions")) {
             return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
                     "Expected name, tasks and an integer expectedBaseVersion.");

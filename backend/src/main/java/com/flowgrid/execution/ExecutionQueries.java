@@ -23,6 +23,25 @@ public class ExecutionQueries {
                           WorkflowStatus status, Instant createdAt, Instant startedAt, Instant finishedAt,
                           String failureReason) {}
 
+    public record Attempt(int claimNumber, int businessAttempt, int claimInAttempt, Instant claimedAt,
+                          Instant finishedAt, String outcome, String failureReason, Instant nextAttemptAt) {}
+
+    public List<Attempt> attempts(UUID execution, String task, int after, int limit) {
+        if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM workflow_executions WHERE id=?)",
+                Boolean.class, execution)) throw new ExecutionService.ExecutionNotFoundException();
+        if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM task_executions WHERE execution_id=? AND task_id=?)",
+                Boolean.class, execution, task)) throw new IllegalArgumentException("Unknown taskId for this execution");
+        return jdbc.query("""
+                SELECT claim_number, business_attempt, claim_in_attempt, claimed_at, finished_at,
+                       outcome, failure_reason, next_attempt_at
+                FROM task_attempts WHERE execution_id=? AND task_id=? AND claim_number>?
+                ORDER BY claim_number LIMIT ?
+                """, (rs, row) -> new Attempt(rs.getInt("claim_number"), rs.getInt("business_attempt"),
+                rs.getInt("claim_in_attempt"), instant(rs, "claimed_at"), instant(rs, "finished_at"),
+                rs.getString("outcome"), rs.getString("failure_reason"), instant(rs, "next_attempt_at")),
+                execution, task, after, limit);
+    }
+
     public List<Summary> list(String workflowId, Integer version, WorkflowStatus status, UUID cursor, int limit) {
         var predicate = new StringBuilder(" WHERE true");
         var args = new ArrayList<Object>();

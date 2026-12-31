@@ -1,5 +1,7 @@
 package com.flowgrid.execution;
 
+import com.flowgrid.monitoring.RuntimeMetrics;
+import com.flowgrid.monitoring.TraceScope;
 import java.util.UUID;
 import java.util.concurrent.*;
 
@@ -19,6 +21,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 @DependsOnDatabaseInitialization
 public class ExecutionService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ExecutionService.class);
+    private final RuntimeMetrics metrics;
+    private final TraceScope traces;
     private final ExecutionRepository repository;
     private final TaskHandler handler;
     private final int capacity;
@@ -30,7 +34,7 @@ public class ExecutionService implements AutoCloseable {
     private volatile boolean closing;
     private volatile boolean stopping;
 
-    ExecutionService(ExecutionRepository repository, TaskHandler handler,
+    ExecutionService(RuntimeMetrics metrics, TraceScope traces, ExecutionRepository repository, TaskHandler handler,
                      @Value("${flowgrid.execution.workers}") int workers,
                      @Value("${flowgrid.execution.max-active}") int capacity,
                      @Value("${flowgrid.execution.poll-ms}") long pollMillis,
@@ -39,6 +43,8 @@ public class ExecutionService implements AutoCloseable {
         if (workers < 1 || capacity < 1 || pollMillis < 1 || leaseMillis < 3 || maxClaimsPerAttempt < 1) {
             throw new IllegalArgumentException("Invalid execution limits");
         }
+        this.metrics = metrics;
+        this.traces = traces;
         this.repository = repository;
         this.handler = handler;
         this.capacity = capacity;
@@ -59,12 +65,16 @@ public class ExecutionService implements AutoCloseable {
 
     public UUID start(WorkflowDefinition definition, RetryPolicy override) {
         if (closing) throw new CapacityExceededException();
-        return override == null ? repository.create(definition, capacity)
-                : repository.create(definition, capacity, override);
+        try (var span = traces.open("workflow.start")) {
+            UUID id = traces.database("admit", () -> override == null ? repository.create(definition, capacity)
+                    : repository.create(definition, capacity, override));
+            span.execution(id).logResult("workflow_admitted");
+            return id;
+        }
     }
 
     public WorkflowExecution.Snapshot get(UUID id) {
-        return repository.snapshot(id).orElseThrow(ExecutionNotFoundException::new);
+        return traces.database("snapshot", () -> repository.snapshot(id).orElseThrow(ExecutionNotFoundException::new));
     }
 
     private void work() {
@@ -73,7 +83,14 @@ public class ExecutionService implements AutoCloseable {
             try {
                 var claim = repository.claim(worker, leaseMillis, maxClaimsPerAttempt);
                 if (claim.isPresent()) {
-                    invoke(claim.get());
+                    var task = claim.get();
+                    long started = metrics.workerStarted();
+                    try (var span = traces.open("task.execute").execution(task.executionId())
+                            .task(task.position(), task.businessAttempt())) {
+                        invoke(task, span);
+                    } finally {
+                        metrics.workerFinished(started);
+                    }
                     continue;
                 }
             } catch (RuntimeException error) {
@@ -89,7 +106,7 @@ public class ExecutionService implements AutoCloseable {
         }
     }
 
-    private void invoke(Claim claim) {
+    private void invoke(Claim claim, TraceScope.Scope span) {
         long period = leaseMillis / 3;
         var renewal = heartbeats.scheduleWithFixedDelay(() -> {
             try {
@@ -116,10 +133,12 @@ public class ExecutionService implements AutoCloseable {
                 Thread.interrupted();
             }
             if (stopping) return;
-            boolean owned = transientFailure ? repository.retry(claim) : repository.complete(claim, failure);
-            if (!owned) {
-                log.warn("Discarded stale completion for execution {}", claim.executionId());
-            }
+            String reason = failure;
+            boolean owned = transientFailure
+                    ? traces.database("retry", () -> repository.retry(claim))
+                    : traces.database("complete", () -> repository.complete(claim, reason));
+            span.logResult(!owned ? "stale_completion" : transientFailure ? "transient_failure"
+                    : failure == null ? "task_succeeded" : "task_failed");
         } finally {
             renewal.cancel(false);
         }

@@ -117,7 +117,7 @@ class PostgresClaimTest extends PostgresExecutionFixture {
         assertThat(executions.complete(old, null)).isFalse();
         var current = executions.claim("replacement", 10000, 3).orElseThrow();
         assertThat(current.token()).isNotEqualTo(old.token());
-        var wrongToken = new Claim(id, current.task(), current.worker(), old.token(), current.businessAttempt());
+        var wrongToken = new Claim(id, current.task(), current.worker(), old.token(), current.businessAttempt(), current.position());
         assertThat(executions.complete(wrongToken, "late failure")).isFalse();
         assertThat(executions.renew(wrongToken, 10000)).isFalse();
         assertThat(executions.renew(old, 10000)).isFalse();
@@ -169,8 +169,8 @@ class PostgresClaimTest extends PostgresExecutionFixture {
             entered.countDown();
             if (!release.await(8, SECONDS)) throw new TimeoutException();
         };
-        try (var first = new ExecutionService(executions, handler, 1, 2, 20, 1200, 3);
-             var second = new ExecutionService(executions, handler, 1, 2, 20, 1200, 3)) {
+        try (var first = new ExecutionService(metrics, traces, executions, handler, 1, 2, 20, 1200, 3);
+             var second = new ExecutionService(metrics, traces, executions, handler, 1, 2, 20, 1200, 3)) {
             UUID id = first.start(register(task("slow")));
             try {
                 assertThat(entered.await(3, SECONDS)).isTrue();
@@ -195,7 +195,7 @@ class PostgresClaimTest extends PostgresExecutionFixture {
         executions.complete(executions.claim("lost", 10000, 3).orElseThrow(), null);
         expire(executions.claim("lost", 10000, 3).orElseThrow());
         var calls = new ConcurrentLinkedQueue<String>();
-        try (var restarted = new ExecutionService(executions, (run, task) -> calls.add(task.id()),
+        try (var restarted = new ExecutionService(metrics, traces, executions, (run, task) -> calls.add(task.id()),
                 1, 1, 20, 10000, 3)) {
             await().atMost(4, SECONDS).until(() -> restarted.get(id).status() == WorkflowStatus.SUCCEEDED);
             assertThat(calls).containsExactly("abandoned");

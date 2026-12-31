@@ -1,5 +1,9 @@
 package com.flowgrid.execution;
 
+import com.flowgrid.monitoring.RuntimeMetrics.Transition;
+import static com.flowgrid.monitoring.RuntimeMetrics.Change.*;
+import org.springframework.context.ApplicationEventPublisher;
+
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -22,9 +26,12 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     private final TenantScope tenant;
     private final JdbcTemplate jdbc;
 
+    private final ApplicationEventPublisher events;
     private final RetryPolicy defaults;
 
-    public JdbcExecutionRepository(TenantScope tenant, JdbcTemplate jdbc, RetryPolicy defaults) {
+    public JdbcExecutionRepository(TenantScope tenant, JdbcTemplate jdbc, RetryPolicy defaults,
+                                   ApplicationEventPublisher events) {
+        this.events = events;
         this.defaults = defaults;
         this.tenant = tenant;
         this.jdbc = jdbc;
@@ -67,6 +74,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                      jsonb_array_elements_text(task->'dependsOn') WITH ORDINALITY AS d(prerequisite, ordinal)
                 WHERE v.tenant_id = ? AND v.workflow_id = ? AND v.version = ?
                 """, id, owner, definition.id(), definition.version());
+        events.publishEvent(new Transition(ADMITTED));
         return id;
     }
 
@@ -126,14 +134,14 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """, UUID.class);
         if (runs.isEmpty()) return Optional.empty();
         UUID id = runs.getFirst();
-        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken) {}
+        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken, int position) {}
         var candidates = jdbc.query("""
-                SELECT task_id, business_attempt, claim_in_attempt, claim_token
+                SELECT task_id, business_attempt, claim_in_attempt, claim_token, position
                 FROM task_executions t WHERE execution_id = ? AND
                 """ + ELIGIBLE + """
                 ORDER BY lease_until NULLS LAST, position LIMIT 1 FOR UPDATE SKIP LOCKED
                 """, (rs, row) -> new Candidate(rs.getString(1), rs.getInt(2),
-                        rs.getInt(3), rs.getObject(4, UUID.class)), id);
+                        rs.getInt(3), rs.getObject(4, UUID.class), rs.getInt(5)), id);
         if (candidates.isEmpty()) return Optional.empty();
 
         var candidate = candidates.getFirst();
@@ -141,6 +149,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         boolean recovery = candidate.expiredToken() != null;
         boolean exhausted = recovery && candidate.claims() >= maxClaimsPerAttempt;
         if (recovery) {
+            events.publishEvent(new Transition(exhausted ? RECOVERY_EXHAUSTED : LEASE_RECOVERED));
             finishHistory(candidate.expiredToken(), exhausted ? "RECOVERY_EXHAUSTED" : "LEASE_EXPIRED",
                     exhausted ? "Lease recovery limit reached" : "Lease expired");
         }
@@ -150,6 +159,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                         finished_at=clock_timestamp(), worker_id=NULL, claim_token=NULL, lease_until=NULL
                     WHERE execution_id=? AND task_id=?
                     """, id, task);
+            events.publishEvent(new Transition(TASK_FAILED));
             finalizeRun(id, task);
             return Optional.empty();
         }
@@ -177,7 +187,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
-        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt));
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt, candidate.position()));
     }
 
     private static final String OWNED = """
@@ -225,6 +235,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """ + OWNED, reason, delay, claim.executionId(), claim.task().id(), claim.worker(),
                 claim.token(), claim.businessAttempt());
         if (changed == 0) return false;
+        events.publishEvent(new Transition(RETRY_SCHEDULED));
         finishHistory(claim.token(), "RETRY_SCHEDULED", reason);
         return true;
     }
@@ -238,6 +249,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 claim.worker(),
                 claim.token(), claim.businessAttempt());
         if (changed == 0) return false;
+        events.publishEvent(new Transition(failure == null ? TASK_SUCCEEDED : TASK_FAILED));
         finishHistory(claim.token(), outcome, failure);
         finalizeRun(id, failure == null ? null : claim.task().id());
         return true;
@@ -256,7 +268,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     // Called only with the parent locked. UNION deduplicates descendants at joins.
     private void finalizeRun(UUID id, String failedTask) {
         if (failedTask != null) {
-            jdbc.update("""
+            int skipped = jdbc.update("""
                     WITH RECURSIVE blocked(task_id) AS (
                         SELECT task_id FROM task_dependencies WHERE execution_id=? AND prerequisite_id=?
                         UNION
@@ -266,15 +278,20 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                     UPDATE task_executions SET status='SKIPPED', finished_at=clock_timestamp(), failure_reason=?
                     WHERE execution_id=? AND status='PENDING' AND task_id IN (SELECT task_id FROM blocked)
                     """, id, failedTask, id, "Prerequisite failed: " + failedTask, id);
+            if (skipped > 0) events.publishEvent(new Transition(TASK_SKIPPED, skipped));
             jdbc.update("""
                     UPDATE workflow_executions SET failure_reason=coalesce(failure_reason, ?) WHERE id=?
                     """, "Task failed: " + failedTask, id);
         }
-        jdbc.update("""
+        var terminal = jdbc.queryForList("""
                 UPDATE workflow_executions SET finished_at=clock_timestamp(),
                     status=CASE WHEN failure_reason IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END
                 WHERE id=? AND NOT EXISTS (
                     SELECT 1 FROM task_executions WHERE execution_id=? AND status IN ('PENDING','RUNNING','RETRY_WAIT'))
-                """, id, id);
+                RETURNING status
+                """, String.class, id, id);
+        if (!terminal.isEmpty()) {
+            events.publishEvent(new Transition("SUCCEEDED".equals(terminal.getFirst()) ? WORKFLOW_SUCCEEDED : WORKFLOW_FAILED));
+        }
     }
 }

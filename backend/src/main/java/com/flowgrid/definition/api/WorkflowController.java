@@ -1,5 +1,6 @@
 package com.flowgrid.definition.api;
 
+import com.flowgrid.monitoring.TraceScope;
 import java.net.URI;
 import java.util.List;
 
@@ -16,20 +17,23 @@ public class WorkflowController {
     static final String BASE = "/api/v1/workflows";
     private final WorkflowDefinitionService service;
 
-    public WorkflowController(WorkflowDefinitionService service) {
+    private final TraceScope traces;
+
+    public WorkflowController(WorkflowDefinitionService service, TraceScope traces) {
+        this.traces = traces;
         this.service = service;
     }
 
     @PostMapping
     ResponseEntity<WorkflowResponse> register(@RequestBody WorkflowRequest request) {
-        var definition = service.register(request.id(), request.name(), request.tasks());
+        var definition = traces.database("workflow.register", () -> service.register(request.id(), request.name(), request.tasks()));
         var location = URI.create(BASE + "/" + definition.id() + "/versions/" + definition.version());
         return ResponseEntity.created(location).body(WorkflowResponse.from(definition));
     }
 
     @PostMapping("/{id}/versions")
     ResponseEntity<WorkflowResponse> newVersion(@PathVariable String id, @RequestBody VersionRequest request) {
-        var definition = service.newVersion(id, request.name(), request.tasks(), request.base());
+        var definition = traces.database("workflow.append", () -> service.newVersion(id, request.name(), request.tasks(), request.base()));
         var location = URI.create(BASE + "/" + id + "/versions/" + definition.version());
         return ResponseEntity.created(location).body(WorkflowResponse.from(definition));
     }

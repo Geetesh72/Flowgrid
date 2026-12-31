@@ -73,7 +73,72 @@ services:
       interval: 5s
       timeout: 4s
       retries: 30
+  api:
+    profiles: [monitoring]
+    image: eclipse-temurin:21-jre
+    command: ["java", "-Xmx384m", "-jar", "/opt/flowgrid.jar"]
+    ports:
+      - "127.0.0.1:${FLOWGRID_API_PORT:-8080}:8080"
+    volumes:
+      - ../backend/target/flowgrid-backend-0.1.0-SNAPSHOT.jar:/opt/flowgrid.jar:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      jaeger: {condition: service_started}
+    environment:
+      SPRING_PROFILES_ACTIVE: monitoring
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/flowgrid
+      FLOWGRID_DB_PASSWORD: ${FLOWGRID_DB_PASSWORD}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      FLOWGRID_SECURITY_JWKS: http://keycloak:8080/realms/flowgrid/protocol/openid-connect/certs
+      FLOWGRID_SIMULATION_FAILFIRSTPAYMENT: ${FLOWGRID_DEMO_RETRY:-false}
+      FLOWGRID_SCRAPETOKEN: ${FLOWGRID_SCRAPE_PASSWORD:-}
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "127.0.0.1:9090:9090"
+    secrets: [scrape]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=24h", "--storage.tsdb.retention.size=512MB"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:12.3.3
+    ports:
+      - "127.0.0.1:3000:3000"
+    secrets: [grafana_password]
+    environment:
+      GF_SECURITY_ADMIN_USER: local-monitor
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/var/lib/flowgrid:ro
+      - grafanadata:/var/lib/grafana
+  jaeger:
+    profiles: [monitoring]
+    image: jaegertracing/all-in-one:1.76.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "5000"
+    ports:
+      - "127.0.0.1:16686:16686"
+secrets:
+  scrape:
+    environment: FLOWGRID_SCRAPE_PASSWORD
+  grafana_password:
+    environment: GRAFANA_ADMIN_PASSWORD
 volumes:
+  prometheusdata:
+  grafanadata:
   keycloakdata:
   kafkadata:
   pgdata:

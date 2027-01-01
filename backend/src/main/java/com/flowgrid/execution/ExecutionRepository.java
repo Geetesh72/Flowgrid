@@ -6,7 +6,8 @@ import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 
 interface ExecutionRepository {
-    record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position) {
+    record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position,
+                 long timeoutMillis) {
         TaskContext context() {
             return new TaskContext(executionId, task.id(), businessAttempt);
         }
@@ -18,5 +19,6 @@ interface ExecutionRepository {
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);
     boolean retry(Claim claim);
+    boolean timeout(Claim claim);
     boolean complete(Claim claim, String failure);
 }

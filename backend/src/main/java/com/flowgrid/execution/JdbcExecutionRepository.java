@@ -2,6 +2,7 @@ package com.flowgrid.execution;
 
 import com.flowgrid.monitoring.RuntimeMetrics.Transition;
 import static com.flowgrid.monitoring.RuntimeMetrics.Change.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.sql.ResultSet;
@@ -28,9 +29,15 @@ public class JdbcExecutionRepository implements ExecutionRepository {
 
     private final ApplicationEventPublisher events;
     private final RetryPolicy defaults;
+    private final long defaultTimeoutMillis;
 
     public JdbcExecutionRepository(TenantScope tenant, JdbcTemplate jdbc, RetryPolicy defaults,
-                                   ApplicationEventPublisher events) {
+                                   ApplicationEventPublisher events,
+                                   @Value("${flowgrid.execution.task-timeout-ms}") long defaultTimeoutMillis) {
+        if (defaultTimeoutMillis < 1 || defaultTimeoutMillis > WorkflowTask.MAX_TIMEOUT_MS) {
+            throw new IllegalArgumentException("task-timeout-ms must be between 1 and " + WorkflowTask.MAX_TIMEOUT_MS);
+        }
+        this.defaultTimeoutMillis = defaultTimeoutMillis;
         this.events = events;
         this.defaults = defaults;
         this.tenant = tenant;
@@ -62,11 +69,11 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """, owner, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
                 policy.multiplier(), policy.maxDelayMs(), policy.jitter());
         jdbc.update("""
-                INSERT INTO task_executions(execution_id, task_id, position)
-                SELECT ?, task->>'id', ordinal
+                INSERT INTO task_executions(execution_id, task_id, position, timeout_ms)
+                SELECT ?, task->>'id', ordinal, coalesce((task->>'timeoutMs')::bigint, ?)
                 FROM workflow_versions v, jsonb_array_elements(v.tasks) WITH ORDINALITY AS t(task, ordinal)
                 WHERE v.tenant_id = ? AND v.workflow_id = ? AND v.version = ?
-                """, id, owner, definition.id(), definition.version());
+                """, id, defaultTimeoutMillis, owner, definition.id(), definition.version());
         jdbc.update("""
                 INSERT INTO task_dependencies(execution_id, task_id, prerequisite_id, position)
                 SELECT ?, task->>'id', prerequisite, ordinal
@@ -83,7 +90,8 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         // One PostgreSQL statement gives both the header and every task the same MVCC snapshot.
         return jdbc.query("""
                 SELECT e.*, t.task_id, t.status AS task_status, t.attempt_count, t.business_attempt, t.next_attempt_at,
-                       t.started_at AS task_start, t.finished_at AS task_finish, t.failure_reason AS task_reason
+                       t.started_at AS task_start, t.finished_at AS task_finish, t.failure_reason AS task_reason,
+                       t.timeout_ms
                 FROM workflow_executions e JOIN task_executions t ON t.execution_id = e.id
                 WHERE e.tenant_id=? AND e.id = ? ORDER BY t.position
                 """, rs -> {
@@ -100,7 +108,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 tasks.add(new TaskSnapshot(rs.getString("task_id"), TaskStatus.valueOf(rs.getString("task_status")),
                         rs.getInt("attempt_count"), rs.getInt("business_attempt"), time(rs, "next_attempt_at"),
                         time(rs, "task_start"), time(rs, "task_finish"),
-                        rs.getString("task_reason")));
+                        rs.getString("task_reason"), rs.getLong("timeout_ms")));
             } while (rs.next());
             return Optional.of(new Snapshot(id, workflow, version, status, created, started, finished, reason, tasks));
         }, tenant.id(), id);
@@ -134,14 +142,14 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """, UUID.class);
         if (runs.isEmpty()) return Optional.empty();
         UUID id = runs.getFirst();
-        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken, int position) {}
+        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken, int position, long timeout) {}
         var candidates = jdbc.query("""
-                SELECT task_id, business_attempt, claim_in_attempt, claim_token, position
+                SELECT task_id, business_attempt, claim_in_attempt, claim_token, position, timeout_ms
                 FROM task_executions t WHERE execution_id = ? AND
                 """ + ELIGIBLE + """
                 ORDER BY lease_until NULLS LAST, position LIMIT 1 FOR UPDATE SKIP LOCKED
                 """, (rs, row) -> new Candidate(rs.getString(1), rs.getInt(2),
-                        rs.getInt(3), rs.getObject(4, UUID.class), rs.getInt(5)), id);
+                        rs.getInt(3), rs.getObject(4, UUID.class), rs.getInt(5), rs.getLong(6)), id);
         if (candidates.isEmpty()) return Optional.empty();
 
         var candidate = candidates.getFirst();
@@ -187,7 +195,8 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
-        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt, candidate.position()));
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt,
+                candidate.position(), candidate.timeout()));
     }
 
     private static final String OWNED = """
@@ -221,13 +230,26 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     @Override
     @Transactional
     public boolean retry(Claim claim) {
+        return retry(claim, "Transient handler failure", "RETRY_SCHEDULED",
+                "Transient failure: retry limit reached", "RETRIES_EXHAUSTED");
+    }
+
+    @Override
+    @Transactional
+    public boolean timeout(Claim claim) {
+        String reason = "Timed out after " + claim.timeoutMillis() + " ms";
+        boolean recorded = retry(claim, reason, "TIMED_OUT", reason + ": retry limit reached", "TIMED_OUT");
+        if (recorded) events.publishEvent(new Transition(TASK_TIMED_OUT));
+        return recorded;
+    }
+
+    private boolean retry(Claim claim, String reason, String outcome, String finalReason, String finalOutcome) {
         var policy = lockExecution(claim.executionId());
         if (claim.businessAttempt() >= policy.maxAttempts()) {
-            return finish(claim, "Transient failure: retry limit reached", "RETRIES_EXHAUSTED");
+            return finish(claim, finalReason, finalOutcome);
         }
 
         long delay = policy.delayMillis(claim.businessAttempt(), ThreadLocalRandom.current().nextDouble());
-        String reason = "Transient handler failure";
         int changed = jdbc.update("""
                 UPDATE task_executions SET status='RETRY_WAIT', failure_reason=?,
                     next_attempt_at=clock_timestamp() + ? * interval '1 millisecond',
@@ -236,7 +258,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 claim.token(), claim.businessAttempt());
         if (changed == 0) return false;
         events.publishEvent(new Transition(RETRY_SCHEDULED));
-        finishHistory(claim.token(), "RETRY_SCHEDULED", reason);
+        finishHistory(claim.token(), outcome, reason);
         return true;
     }
 

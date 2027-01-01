@@ -117,7 +117,8 @@ class PostgresClaimTest extends PostgresExecutionFixture {
         assertThat(executions.complete(old, null)).isFalse();
         var current = executions.claim("replacement", 10000, 3).orElseThrow();
         assertThat(current.token()).isNotEqualTo(old.token());
-        var wrongToken = new Claim(id, current.task(), current.worker(), old.token(), current.businessAttempt(), current.position());
+        var wrongToken = new Claim(id, current.task(), current.worker(), old.token(), current.businessAttempt(), current.position(),
+                current.timeoutMillis());
         assertThat(executions.complete(wrongToken, "late failure")).isFalse();
         assertThat(executions.renew(wrongToken, 10000)).isFalse();
         assertThat(executions.renew(old, 10000)).isFalse();

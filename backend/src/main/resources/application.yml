@@ -55,6 +55,7 @@ flowgrid:
     max-active: 32
     poll-ms: 100
     lease-ms: 15000
+    task-timeout-ms: 30000
     max-attempts: 3
     retry:
       max-attempts: 3

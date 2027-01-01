@@ -37,6 +37,7 @@ class RetryMigrationTest extends PostgresExecutionFixture {
                 JOIN upgrade.workflow_executions e ON e.id=t.execution_id
                 WHERE e.tenant_id='demo-north' AND a.claim_token=? AND a.outcome='RUNNING' AND a.business_attempt=1
                     AND a.claim_in_attempt=2 AND t.attempt_count=2 AND e.retry_limit=1
+                    AND t.timeout_ms=86400000
                 """, Integer.class, token)).isOne();
     }
 

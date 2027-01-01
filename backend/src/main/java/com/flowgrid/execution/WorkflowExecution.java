@@ -15,5 +15,5 @@ public final class WorkflowExecution {
 
     public record TaskSnapshot(String id, TaskStatus status, int attemptCount, int businessAttempt, Instant nextAttemptAt,
                                Instant startedAt,
-                               Instant finishedAt, String failureReason) {}
+                               Instant finishedAt, String failureReason, long timeoutMs) {}
 }

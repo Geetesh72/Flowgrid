@@ -15,6 +15,13 @@ public record WorkflowDefinition(Content content, int version, Instant createdAt
             }
             tasks = List.copyOf(tasks);
             WorkflowGraph.executionLayers(tasks);
+            for (var task : tasks) {
+                Long timeout = task.timeoutMs();
+                if (timeout != null && (timeout < 1 || timeout > WorkflowTask.MAX_TIMEOUT_MS)) {
+                    throw new IllegalArgumentException("timeoutMs must be between 1 and "
+                            + WorkflowTask.MAX_TIMEOUT_MS + " for task: " + task.id());
+                }
+            }
         }
 
         WorkflowDefinition atVersion(int version) {

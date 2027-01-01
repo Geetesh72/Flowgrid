@@ -16,6 +16,8 @@ services:
     environment:
       FLOWGRID_SECURITY_ISSUER: http://127.0.0.1:38180/realms/flowgrid
       FLOWGRID_SIMULATION_FAILFIRSTPAYMENT: "true"
+      # Lets the Postman example call the health endpoint of this API from a task.
+      FLOWGRID_HTTP_ALLOWEDHOSTS: 127.0.0.1:8080
   prometheus:
     ports: !override ["127.0.0.1:39090:9090"]
   grafana:

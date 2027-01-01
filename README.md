@@ -13,7 +13,7 @@ flowchart LR
     P --> N[Notification]
 ```
 
-[Local setup](#run-locally) · [API example](#api-example) · [Measured behavior](#measured-behavior) · [Troubleshooting](#limits-and-troubleshooting)
+[Local setup](#run-locally) · [API example](#api-example) · [Postman](#postman) · [Measured behavior](#measured-behavior) · [Troubleshooting](#limits-and-troubleshooting)
 
 ## Features
 
@@ -133,6 +133,18 @@ Start it with `{"input": {"orderId": "A-100"}}`. Read stored values from `GET /e
 ```
 
 A 202 response contains `executionId` and a Location for polling. A repeated start creates another execution. Follow the original Location to observe retries.
+
+### Postman
+
+Import [the collection](postman/flowgrid.postman_collection.json) to create a workflow, change it, run it with input and read the results. It also checks that stale edits, missing tokens and internal addresses are refused.
+
+1. Start the demo with `sh demo/run.sh up`. The console does not need to run.
+2. Open the collection's **Authorization** tab and choose **Get New Access Token**. Sign in as `north-admin` with the password from `.private/demo/demo.env`, then choose **Use Token**.
+3. Choose **Run** to send everything in order, or send requests one at a time.
+
+Tokens last five minutes. The collection contains no credentials, so remove any token before exporting it again. Placeholders such as `{{order}}` belong to FlowGrid, so do not create Postman variables with the same names.
+
+For the standard local setup, change the ports in the collection variables to 8080, 8180 and 5173. The HTTP task in the example also needs its target listed in `flowgrid.http.allowed-hosts`, which the demo already does.
 
 ## Measured behavior
 

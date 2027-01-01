@@ -1,0 +1,777 @@
+{
+  "info": {
+    "name": "FlowGrid",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Create a workflow, change it, run it with input and read the results.\n\n1. Start the demo with `sh demo/run.sh up`.\n2. Open this collection's **Authorization** tab, choose **Get New Access Token** and sign in as `north-admin`. The password is in `.private/demo/demo.env`.\n3. Choose **Use Token**, then **Run** the whole collection, or send the requests in order.\n\nTokens last five minutes. Get a new one if requests start returning 401.\n\nFlowGrid placeholders such as `{{order}}` and `{{receipt}}` look like Postman variables. Do not define variables with those names, or Postman will replace them before sending."
+  },
+  "auth": {
+    "type": "oauth2",
+    "oauth2": [
+      {
+        "key": "tokenName",
+        "value": "FlowGrid",
+        "type": "string"
+      },
+      {
+        "key": "grant_type",
+        "value": "authorization_code_with_pkce",
+        "type": "string"
+      },
+      {
+        "key": "challengeAlgorithm",
+        "value": "S256",
+        "type": "string"
+      },
+      {
+        "key": "authUrl",
+        "value": "{{authUrl}}/protocol/openid-connect/auth",
+        "type": "string"
+      },
+      {
+        "key": "accessTokenUrl",
+        "value": "{{authUrl}}/protocol/openid-connect/token",
+        "type": "string"
+      },
+      {
+        "key": "redirect_uri",
+        "value": "{{callbackUrl}}",
+        "type": "string"
+      },
+      {
+        "key": "useBrowser",
+        "value": false,
+        "type": "boolean"
+      },
+      {
+        "key": "clientId",
+        "value": "flowgrid-console",
+        "type": "string"
+      },
+      {
+        "key": "scope",
+        "value": "openid",
+        "type": "string"
+      },
+      {
+        "key": "client_authentication",
+        "value": "body",
+        "type": "string"
+      },
+      {
+        "key": "addTokenTo",
+        "value": "header",
+        "type": "string"
+      },
+      {
+        "key": "headerPrefix",
+        "value": "Bearer",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:38080/api/v1"
+    },
+    {
+      "key": "authUrl",
+      "value": "http://127.0.0.1:38180/realms/flowgrid"
+    },
+    {
+      "key": "callbackUrl",
+      "value": "http://127.0.0.1:35173/"
+    },
+    {
+      "key": "taskTarget",
+      "value": "http://127.0.0.1:8080/actuator/health"
+    },
+    {
+      "key": "workflowId",
+      "value": ""
+    },
+    {
+      "key": "executionId",
+      "value": ""
+    },
+    {
+      "key": "polls",
+      "value": "0"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Create and change a workflow",
+      "item": [
+        {
+          "name": "Create workflow",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"workflowId\", \"order-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"version 1 keeps FlowGrid placeholders\", () => {",
+                  "  const saved = pm.response.json();",
+                  "  pm.expect(saved.version).to.eql(1);",
+                  "  // If this fails, a Postman variable is named order or receipt. Remove it.",
+                  "  pm.expect(saved.tasks[2].http.url).to.match(/order=\\{\\{order}}&receipt=\\{\\{receipt}}$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{workflowId}}\",\n  \"name\": \"Order pipeline\",\n  \"tasks\": [\n    {\n      \"id\": \"validate\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [\n        \"validate\"\n      ],\n      \"timeoutMs\": 5000\n    },\n    {\n      \"id\": \"lookup\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"order\": {\n          \"path\": \"/orderId\"\n        },\n        \"receipt\": {\n          \"task\": \"payment\",\n          \"path\": \"/receiptId\"\n        }\n      },\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}?order={{order}}&receipt={{receipt}}\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Each send uses a new workflow ID. `lookup` is a real HTTP call that uses the run input and the payment output."
+          },
+          "response": []
+        },
+        {
+          "name": "Change it: add a task and a time limit",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"saved as version 2\", () => pm.expect(pm.response.json().version).to.eql(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Order pipeline\",\n  \"tasks\": [\n    {\n      \"id\": \"validate\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [\n        \"validate\"\n      ],\n      \"timeoutMs\": 5000\n    },\n    {\n      \"id\": \"lookup\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"order\": {\n          \"path\": \"/orderId\"\n        },\n        \"receipt\": {\n          \"task\": \"payment\",\n          \"path\": \"/receiptId\"\n        }\n      },\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}?order={{order}}&receipt={{receipt}}\"\n      }\n    },\n    {\n      \"id\": \"notification\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"timeoutMs\": 3000\n    }\n  ],\n  \"expectedBaseVersion\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Versions never change after saving. An edit creates the next one, so old runs keep their definition."
+          },
+          "response": []
+        },
+        {
+          "name": "Reject an edit based on an old version",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"stale edit is a conflict\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Order pipeline\",\n  \"tasks\": [\n    {\n      \"id\": \"validate\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [\n        \"validate\"\n      ],\n      \"timeoutMs\": 5000\n    },\n    {\n      \"id\": \"lookup\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"order\": {\n          \"path\": \"/orderId\"\n        },\n        \"receipt\": {\n          \"task\": \"payment\",\n          \"path\": \"/receiptId\"\n        }\n      },\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}?order={{order}}&receipt={{receipt}}\"\n      }\n    }\n  ],\n  \"expectedBaseVersion\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List versions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"listed\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"both versions are kept\", () => pm.expect(pm.response.json()).to.have.length(2));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Run it and see the results",
+      "item": [
+        {
+          "name": "Start run with input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
+                  "pm.collectionVariables.set(\"polls\", 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/2/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "2",
+                "executions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-100 & more\"\n  },\n  \"retryPolicy\": {\n    \"maxAttempts\": 3,\n    \"initialDelayMs\": 1000,\n    \"multiplier\": 2,\n    \"maxDelayMs\": 30000,\n    \"jitter\": 0\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the run to finish",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"run succeeded\", () => pm.expect(run.status).to.eql(\"SUCCEEDED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            },
+            "description": "The collection runner repeats this until the run finishes. By hand, send it again until the status is SUCCEEDED."
+          },
+          "response": []
+        },
+        {
+          "name": "Read run input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"read\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"input was stored\", () => pm.expect(pm.response.json().value.orderId).to.eql(\"A-100 & more\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/input",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "input"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read payment output",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"read\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"payment has a receipt\", () => pm.expect(pm.response.json().value.receiptId).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/output?taskId=payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "output"
+              ],
+              "query": [
+                {
+                  "key": "taskId",
+                  "value": "payment"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read HTTP task output",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"read\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"response was stored\", () => pm.expect(pm.response.json().value.status).to.eql(\"UP\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/output?taskId=lookup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "output"
+              ],
+              "query": [
+                {
+                  "key": "taskId",
+                  "value": "lookup"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read payment attempts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"read\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"last attempt succeeded\", () => pm.expect(pm.response.json().pop().outcome).to.eql(\"SUCCEEDED\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/attempts?taskId=payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "attempts"
+              ],
+              "query": [
+                {
+                  "key": "taskId",
+                  "value": "payment"
+                }
+              ]
+            },
+            "description": "The demo loses the first payment acknowledgement on purpose, so expect RETRY_SCHEDULED and then SUCCEEDED."
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the audit history",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ((!Array.isArray(run) || run.length < 6) && polls < 60) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"start, four tasks and finish were audited\", () => pm.expect(run.length).to.be.at.least(6));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "events"
+              ]
+            },
+            "description": "Events arrive through Kafka shortly after the run finishes."
+          },
+          "response": []
+        },
+        {
+          "name": "Find runs of this workflow",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"listed\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one run found\", () => pm.expect(pm.response.json()).to.have.length(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions?workflowId={{workflowId}}&status=SUCCEEDED",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions"
+              ],
+              "query": [
+                {
+                  "key": "workflowId",
+                  "value": "{{workflowId}}"
+                },
+                {
+                  "key": "status",
+                  "value": "SUCCEEDED"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Safety checks",
+      "item": [
+        {
+          "name": "Reject a call without a token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"token is required\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject a cycle",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"cycle is invalid\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"cycle\",\n  \"name\": \"Cycle\",\n  \"tasks\": [\n    {\n      \"id\": \"a\",\n      \"dependsOn\": [\n        \"b\"\n      ]\n    },\n    {\n      \"id\": \"b\",\n      \"dependsOn\": [\n        \"a\"\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create a workflow that calls an internal address",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"workflowId\", \"internal-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{workflowId}}\",\n  \"name\": \"Internal address\",\n  \"tasks\": [\n    {\n      \"id\": \"steal\",\n      \"dependsOn\": [],\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"http://169.254.169.254/latest/meta-data/\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "This address serves cloud credentials on many hosts. The definition is valid, but the engine refuses to connect."
+          },
+          "response": []
+        },
+        {
+          "name": "Start it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
+                  "pm.collectionVariables.set(\"polls\", 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/1/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "1",
+                "executions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for it to fail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"address was blocked\", () => {",
+                  "    pm.expect(run.status).to.eql(\"FAILED\");",
+                  "    pm.expect(run.tasks[0].failureReason).to.eql(\"Address not allowed\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

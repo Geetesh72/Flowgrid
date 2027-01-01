@@ -11,6 +11,7 @@ import com.flowgrid.api.PageQuery;
 import com.flowgrid.events.AuditHistory;
 import com.flowgrid.execution.ExecutionQueries;
 import com.flowgrid.execution.RetryPolicy;
+import com.flowgrid.execution.StartKey;
 import com.flowgrid.execution.WorkflowStatus;
 import com.flowgrid.definition.WorkflowDefinitionService;
 import com.flowgrid.execution.ExecutionService;
@@ -37,10 +38,16 @@ public class ExecutionController {
 
     @PostMapping("/workflows/{id}/versions/{version}/executions")
     ResponseEntity<AcceptedExecution> start(@PathVariable String id, @PathVariable int version,
+                                             @RequestHeader(name = "Idempotency-Key", required = false) String key,
                                              @RequestBody(required = false) StartRequest options) {
-        UUID executionId = executions.start(definitions.get(id, version), options == null ? null : options.policy(),
-                options == null ? null : options.checkedInput());
-        return ResponseEntity.accepted().location(URI.create("/api/v1/executions/" + executionId))
+        var definition = definitions.get(id, version);
+        var policy = options == null ? null : options.policy();
+        var input = options == null ? null : options.checkedInput();
+        var admission = executions.start(definition, policy, input, StartKey.of(key, definition, policy, input));
+        UUID executionId = admission.executionId();
+        var response = ResponseEntity.accepted().location(URI.create("/api/v1/executions/" + executionId));
+        if (admission.replayed()) response.header("Idempotent-Replayed", "true");
+        return response
                 .body(new AcceptedExecution(executionId));
     }
 

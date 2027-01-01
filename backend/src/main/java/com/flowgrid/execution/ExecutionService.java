@@ -67,15 +67,15 @@ public class ExecutionService implements AutoCloseable {
     }
 
     public UUID start(WorkflowDefinition definition) {
-        return start(definition, null, null);
+        return start(definition, null, null, null).executionId();
     }
 
-    public UUID start(WorkflowDefinition definition, RetryPolicy override, JsonNode input) {
+    public Admission start(WorkflowDefinition definition, RetryPolicy override, JsonNode input, StartKey key) {
         if (closing) throw new CapacityExceededException();
         try (var span = traces.open("workflow.start")) {
-            UUID id = traces.database("admit", () -> repository.create(definition, capacity, override, input));
-            span.execution(id).logResult("workflow_admitted");
-            return id;
+            var admission = traces.database("admit", () -> repository.admit(definition, capacity, override, input, key));
+            span.execution(admission.executionId()).logResult(admission.replayed() ? "workflow_start_replayed" : "workflow_admitted");
+            return admission;
         }
     }
 
@@ -209,5 +209,9 @@ public class ExecutionService implements AutoCloseable {
     }
 
     public static class CapacityExceededException extends RuntimeException {}
+    /** A replayed admission refers to a run that an earlier request with the same key created. */
+    public record Admission(UUID executionId, boolean replayed) {}
+
+    public static class StartKeyReusedException extends RuntimeException {}
     public static class ExecutionNotFoundException extends RuntimeException {}
 }

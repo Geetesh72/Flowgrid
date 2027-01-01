@@ -22,8 +22,11 @@ interface ExecutionRepository {
 
     UUID create(WorkflowDefinition definition, int capacity);
     UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy);
-    /** A null policy means the engine default, and a null input means none. */
-    UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy, JsonNode input);
+    /**
+     * A null policy means the engine default, a null input means none, and a null key means always create a run.
+     * Repeating a request with its key returns the first run, even when there is no capacity for a new one.
+     */
+    ExecutionService.Admission admit(WorkflowDefinition definition, int capacity, RetryPolicy policy, JsonNode input, StartKey key);
     Optional<WorkflowExecution.Snapshot> snapshot(UUID id);
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);

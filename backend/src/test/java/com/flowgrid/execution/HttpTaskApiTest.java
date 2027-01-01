@@ -293,6 +293,30 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     }
 
     @Test
+    void repeatedStartReturnsTheFirstRun() {
+        post(WORKFLOWS, "{\"id\":\"keyed\",\"name\":\"Data\",\"tasks\":[{\"id\":\"one\",\"dependsOn\":[]}]}");
+        var first = startKeyed("order-1", "{\"input\":{\"a\":1,\"b\":2}}");
+        var repeat = startKeyed("order-1", "{\"input\":{\"b\":2,\"a\":1}}");
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(first.getHeaders().containsKey("Idempotent-Replayed")).isFalse();
+        assertThat(repeat.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(repeat.getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(repeat.getHeaders().getLocation()).isEqualTo(first.getHeaders().getLocation());
+        assertThat(repeat.getBody()).isEqualTo(first.getBody());
+        assertThat(startKeyed("order-1", "{\"input\":{\"a\":9}}").getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(startKeyed("has space", null).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(startKeyed("order-2", null).getBody()).isNotEqualTo(first.getBody());
+        assertThat(http.getForObject("/api/v1/executions?workflowId=keyed", JsonNode.class)).hasSize(2);
+    }
+
+    private ResponseEntity<JsonNode> startKeyed(String key, String body) {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("Idempotency-Key", key);
+        return http.postForEntity(WORKFLOWS + "/keyed/versions/1/executions", new HttpEntity<>(body, headers), JsonNode.class);
+    }
+
+    @Test
     void runInputMustBeAStorableObject() {
         post(WORKFLOWS, "{\"id\":\"checked\",\"name\":\"Data\",\"tasks\":[{\"id\":\"one\",\"dependsOn\":[]}]}");
         for (var invalid : List.of("[]", "1", "null", "{\"a\":\"\\u0000\"}", "{\"a\":\"" + "a".repeat(65_536) + "\"}")) {

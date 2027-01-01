@@ -95,6 +95,14 @@
       "value": ""
     },
     {
+      "key": "startKey",
+      "value": ""
+    },
+    {
+      "key": "keyedRun",
+      "value": ""
+    },
+    {
       "key": "amount",
       "value": "500"
     },
@@ -583,6 +591,159 @@
                   "value": "SUCCEEDED"
                 }
               ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Start with an idempotency key",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"startKey\", \"order-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"keyedRun\", pm.response.json().executionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{startKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/2/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "2",
+                "executions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-200\",\n    \"amount\": 500\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Imagine the response to this request was lost."
+          },
+          "response": []
+        },
+        {
+          "name": "Repeat the same start",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"same run, not a second one\", () => {",
+                  "  pm.expect(pm.response.json().executionId).to.eql(pm.collectionVariables.get(\"keyedRun\"));",
+                  "  pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.eql(\"true\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{startKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/2/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "2",
+                "executions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-200\",\n    \"amount\": 500\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject the key for a different start",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"key belongs to another request\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{startKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/2/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "2",
+                "executions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-201\",\n    \"amount\": 500\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "response": []

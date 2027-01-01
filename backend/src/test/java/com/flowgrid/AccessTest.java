@@ -48,6 +48,8 @@ class AccessTest extends AuthenticatedApi {
     private JsonNode call(String bearer, String path, String body, int status) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/" + path))
                 .timeout(Duration.ofSeconds(5)).header("X-Tenant-Id", "demo-north");
+        // Every start uses the same key, which must never connect one tenant to the run of another.
+        if (path.endsWith("/executions")) request.header("Idempotency-Key", "same-key-" + path);
         if (bearer != null) request.header("Authorization", "Bearer " + bearer);
         if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         var result = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -132,6 +134,7 @@ class AccessTest extends AuthenticatedApi {
         String other = "executions/" + call(south, start, "", 202).path("executionId").asText();
         await().atMost(20, SECONDS).until(() -> call(north, path + "/events", null, 200).size()==3
                 && call(south, other + "/events", null, 200).size()==3);
+        assertThat(other).isNotEqualTo(path);
         assertThat(call(south, other, null, 200).at("/tasks/0/id").asText()).isEqualTo("second");
         assertThat(call(north, path, null, 200).at("/tasks/0/id").asText()).isEqualTo("first");
         assertThat(call(south, "workflows", null, 200).findValuesAsText("name")).doesNotContain("first");

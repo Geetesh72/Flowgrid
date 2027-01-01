@@ -182,6 +182,7 @@ export const api = {
   snapshot: async (id: string): Promise<Snapshot> =>
     (await request(runPath(id))).json(),
   cancel: (id: string) => post<Snapshot>(runPath(id) + "/cancel"),
+  retry: (id: string) => post<Snapshot>(runPath(id) + "/retry"),
   input: async (id: string): Promise<{ value: unknown }> =>
     (await request(runPath(id) + "/input")).json(),
   output: async (id: string, taskId: string): Promise<{ value: unknown }> =>

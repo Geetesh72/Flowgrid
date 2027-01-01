@@ -24,6 +24,7 @@ flowchart LR
 - Run or skip tasks with rules over run input and earlier outputs.
 - Undo finished work in reverse order when a run fails.
 - Cancel a run and undo what it already did.
+- Continue a failed run without repeating the work that succeeded.
 - Repeat a start request safely without creating a second run.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
@@ -155,7 +156,7 @@ Add `undo` to a task whose effect must be reversed if a later task fails.
 When a run fails, FlowGrid waits for running branches, then adds a task such as `undo:reserve` for each finished task that has an `undo`. Later work is undone first. The run stays `RUNNING` until this ends and then becomes `FAILED`. A simulated task uses `"undo": {}`, which refunds the simulated payment.
 
 - Undo tasks get the same retries, time limits, crash recovery, history and audit events as other tasks.
-- If an undo fails, the run reports it and leaves the work before it in place, because that work may still be needed. Other branches are still undone. Someone must then resolve the rest by hand.
+- If an undo fails, the run reports it and leaves the work before it in place, because that work may still be needed. Other branches are still undone. Retry the run once the problem is fixed to finish the undo.
 - Only tasks that succeeded are undone. A task that timed out may still have had an effect, so check those with the service.
 - Undo requests can repeat after a crash. They send a stable `Idempotency-Key` that differs from the key of the original request.
 
@@ -197,6 +198,16 @@ For the standard local setup, change the ports in the collection variables to 80
 - An attempt that is already running may finish, within its time limit, so FlowGrid knows its result. Interrupting a payment would leave nobody sure whether it happened.
 - Finished tasks that define `undo` are then undone, and the run becomes `CANCELLED`. Until then it stays `RUNNING`.
 - Cancelling twice changes nothing. A run that has finished, or is already being undone after a failure, returns 409.
+
+### Retrying a failed run
+
+`POST /executions/{id}/retry` continues a failed run after the cause is fixed. The caller needs the operator or admin role, and the console shows a button when a retry is possible.
+
+- Failed tasks and the tasks skipped because of them run again with a full set of attempts. Tasks that succeeded keep their output and are not repeated, and rule decisions stand.
+- The run keeps its workflow version and input. To change either, start a new run.
+- Once a run has been undone it cannot continue, because its earlier work no longer stands. If an undo task failed, retrying finishes the undo instead.
+- A run that is active, succeeded, cancelled or fully undone returns 409. A retry needs free capacity, like a start, and otherwise returns 503.
+- Attempts keep counting up in the history, and requests keep their `Idempotency-Key`.
 
 ## Measured behavior
 

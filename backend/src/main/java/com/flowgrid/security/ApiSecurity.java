@@ -115,7 +115,7 @@ public class ApiSecurity {
                         .requestMatchers(HttpMethod.POST, "/api/v1/workflows", "/api/v1/workflows/*/versions")
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/workflows/*/versions/*/executions",
-                                "/api/v1/executions/*/cancel")
+                                "/api/v1/executions/*/cancel", "/api/v1/executions/*/retry")
                         .hasAnyRole("ADMIN", "OPERATOR")
                         .anyRequest().denyAll())
                 .build();

@@ -293,6 +293,48 @@ it("cancels an active run after confirmation", async () => {
   expect(cancel).toHaveBeenCalledWith("run");
   expect(screen.queryByText("Cancel run")).toBeNull();
 });
+it("offers a retry only when something can still be retried", async () => {
+  const failed = { ...snapshot.tasks[0], status: "FAILED" as const };
+  const undo = { ...failed, id: "undo:source", undoOf: "source" };
+  const run: Snapshot = { ...snapshot, status: "FAILED", tasks: [failed] };
+  const get = vi.spyOn(api, "snapshot").mockResolvedValue(run);
+  vi.spyOn(api, "workflow").mockResolvedValue(workflow);
+  vi.spyOn(api, "attempts").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "events").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "input").mockResolvedValue({ value: null });
+  vi.stubGlobal("confirm", () => true);
+  const retry = vi
+    .spyOn(api, "retry")
+    .mockRejectedValueOnce(new Problem(503, "Execution capacity exhausted."))
+    .mockResolvedValue({ ...run, status: "SUCCEEDED" });
+  const show = () =>
+    mount(
+      <Routes>
+        <Route path="/executions/:executionId" element={<Detail />} />
+      </Routes>,
+      "/executions/run",
+    );
+  const user = show();
+  await user.click(await screen.findByText("Retry failed tasks"));
+  await screen.findByText("Execution capacity exhausted.");
+  await user.click(screen.getByText("Retry failed tasks"));
+  await waitFor(() =>
+    expect(screen.queryByText("Retry failed tasks")).toBeNull(),
+  );
+  expect(retry).toHaveBeenCalledTimes(2);
+  cleanup();
+  get.mockResolvedValue({ ...run, tasks: [failed, undo] });
+  show();
+  expect(await screen.findByText("Retry failed undo")).toBeTruthy();
+  cleanup();
+  get.mockResolvedValue({
+    ...run,
+    tasks: [failed, { ...undo, status: "SUCCEEDED" }],
+  });
+  show();
+  await screen.findByText("Task progress");
+  expect(screen.queryByText(/^Retry failed/)).toBeNull();
+});
 it("starts a run with input and shows the input and task output", async () => {
   vi.spyOn(api, "workflow").mockResolvedValue(workflow);
   vi.spyOn(api, "history").mockResolvedValue({ rows: [], next: null });

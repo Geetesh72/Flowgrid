@@ -40,6 +40,7 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     private static final List<String> BODIES = new CopyOnWriteArrayList<>();
     private static final List<String> ORDERS = new CopyOnWriteArrayList<>();
     private static final List<String> SAGA = new CopyOnWriteArrayList<>();
+    private static final List<String> FLAKY = new CopyOnWriteArrayList<>();
     private static final AtomicInteger REVIEWS = new AtomicInteger();
     private static HttpServer server;
     private static ServerSocket silent;
@@ -63,6 +64,11 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
         server.createContext("/saga", exchange -> {
             SAGA.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
             reply(exchange, "{\"id\":\"o 1\"}");
+        });
+        server.createContext("/flaky", exchange -> {
+            FLAKY.add(new String(exchange.getRequestBody().readAllBytes()) + " " + exchange.getRequestHeaders().getFirst("Idempotency-Key"));
+            exchange.sendResponseHeaders(FLAKY.size() == 1 ? 404 : 200, -1);
+            exchange.close();
         });
         server.createContext("/review", exchange -> {
             REVIEWS.incrementAndGet();
@@ -312,6 +318,23 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
 
         var finished = start("finished", "[{\"id\":\"one\",\"dependsOn\":[]}]", null, "SUCCEEDED");
         assertThat(post(finished + "/cancel", null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void failedRunContinuesWithTheSavedOutputOnceTheServiceIsBack() {
+        var run = start("resume", """
+                [{"id":"payment","dependsOn":[]},
+                 {"id":"book","dependsOn":["payment"],"inputs":{"receipt":{"task":"payment","path":"/receiptId"}},
+                  "http":{"method":"POST","url":"http://127.0.0.1:%d/flaky","body":"{{receipt}}"}}]
+                """.formatted(server.getAddress().getPort()), null, "FAILED");
+        var response = post(run + "/retry", null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        await().atMost(5, SECONDS).until(() -> http.getForObject(run, JsonNode.class).path("status").asText().equals("SUCCEEDED"));
+        assertThat(http.getForObject(run, JsonNode.class).at("/tasks/0/attemptCount").asInt()).isOne();
+        String receipt = value(run + "/output?taskId=payment").path("receiptId").asText();
+        // Same body and same key, so the service can still recognise a repeat.
+        assertThat(FLAKY).hasSize(2).containsOnly("\"" + receipt + "\" " + run.substring(run.lastIndexOf('/') + 1) + ":book");
+        assertThat(post(run + "/retry", null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
 
     @Test

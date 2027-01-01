@@ -92,6 +92,16 @@ public class ExecutionService implements AutoCloseable {
         return get(id);
     }
 
+    /** Continues a finished run from its failed tasks. Tasks that succeeded are not repeated. */
+    public WorkflowExecution.Snapshot resume(UUID id) {
+        if (closing) throw new CapacityExceededException();
+        traces.database("resume", () -> {
+            repository.resume(id, capacity);
+            return null;
+        });
+        return get(id);
+    }
+
     private void work() {
         String worker = UUID.randomUUID().toString();
         while (!stopping) {
@@ -222,8 +232,9 @@ public class ExecutionService implements AutoCloseable {
     public record Admission(UUID executionId, boolean replayed) {}
 
     public static class StartKeyReusedException extends RuntimeException {}
-    public static class CannotCancelException extends RuntimeException {
-        CannotCancelException(String reason) {
+    /** The run is not in a state that allows the requested change. The message is safe to show to users. */
+    public static class RunStateException extends RuntimeException {
+        RunStateException(String reason) {
             super(reason);
         }
     }

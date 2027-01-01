@@ -33,6 +33,11 @@ interface ExecutionRepository {
      * Cancelling again changes nothing.
      */
     void cancel(UUID id);
+    /**
+     * Gives the failed tasks of a finished run, and the tasks skipped because of them, another set of attempts.
+     * Once a run has been undone only failed undo tasks can be retried, because its earlier work no longer stands.
+     */
+    void resume(UUID id, int capacity);
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);
     boolean retry(Claim claim);

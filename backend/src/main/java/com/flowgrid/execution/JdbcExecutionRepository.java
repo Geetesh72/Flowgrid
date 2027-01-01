@@ -69,8 +69,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     @Transactional
     public ExecutionService.Admission admit(WorkflowDefinition definition, int capacity, RetryPolicy override, JsonNode input, StartKey key) {
         var policy = override == null ? defaults : override;
-        // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
-        jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
+        lockAdmissions();
         String owner = tenant.id();
         if (key != null) {
             record Previous(UUID id, String fingerprint) {}
@@ -82,10 +81,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 return new ExecutionService.Admission(previous.getFirst().id(), true);
             }
         }
-        int active = jdbc.queryForObject("""
-                SELECT count(*) FROM workflow_executions WHERE status IN ('QUEUED','RUNNING')
-                """, Integer.class);
-        if (active >= capacity) throw new ExecutionService.CapacityExceededException();
+        requireCapacity(capacity);
 
         UUID id = UUID.randomUUID();
         jdbc.update("""
@@ -142,6 +138,61 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         }, tenant.id(), id);
     }
 
+    // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
+    private void lockAdmissions() {
+        jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
+    }
+
+    private void requireCapacity(int capacity) {
+        int active = jdbc.queryForObject("""
+                SELECT count(*) FROM workflow_executions WHERE status IN ('QUEUED','RUNNING')
+                """, Integer.class);
+        if (active >= capacity) throw new ExecutionService.CapacityExceededException();
+    }
+
+    @Override
+    @Transactional
+    public void resume(UUID id, int capacity) {
+        lockAdmissions();
+        var statuses = jdbc.queryForList("SELECT status FROM workflow_executions WHERE tenant_id=? AND id=? FOR UPDATE",
+                String.class, tenant.id(), id);
+        if (statuses.isEmpty()) throw new ExecutionService.ExecutionNotFoundException();
+        var status = WorkflowStatus.valueOf(statuses.getFirst());
+        if (status == WorkflowStatus.QUEUED || status == WorkflowStatus.RUNNING) {
+            throw new ExecutionService.RunStateException("This run is still active.");
+        }
+        if (status == WorkflowStatus.SUCCEEDED) throw new ExecutionService.RunStateException("This run succeeded.");
+        boolean undone = jdbc.queryForObject(
+                "SELECT EXISTS(SELECT FROM task_executions WHERE execution_id=? AND undo_of IS NOT NULL)", Boolean.class, id);
+        if (status == WorkflowStatus.CANCELLED && !undone) {
+            throw new ExecutionService.RunStateException("This run was cancelled. Start a new run.");
+        }
+        requireCapacity(capacity);
+
+        // Everything after a failed task was skipped because of it. A task skipped by a rule comes after
+        // finished tasks only, so it is never in this list and its decision stands.
+        int reset = jdbc.update("""
+                WITH RECURSIVE again(task_id) AS (
+                    SELECT task_id FROM task_executions
+                    WHERE execution_id=? AND status='FAILED' AND (undo_of IS NOT NULL)=?
+                    UNION
+                    SELECT d.task_id FROM task_dependencies d JOIN again a ON d.prerequisite_id=a.task_id
+                    WHERE d.execution_id=?
+                )
+                UPDATE task_executions SET status='PENDING', finished_at=NULL, failure_reason=NULL,
+                    earlier_attempts=business_attempt
+                WHERE execution_id=? AND task_id IN (SELECT task_id FROM again)
+                """, id, undone, id, id);
+        if (reset == 0) throw new ExecutionService.RunStateException("This run has already been undone. Start a new run.");
+        // The original failure still explains why the work is being undone.
+        jdbc.update("""
+                UPDATE workflow_executions SET status='RUNNING', finished_at=NULL,
+                    failure_reason=CASE WHEN ? THEN split_part(failure_reason, '. Undo failed: ', 1) END
+                WHERE id=?
+                """, undone, id);
+        events.publishEvent(new Transition(WORKFLOW_RESUMED));
+    }
+
     @Override
     @Transactional
     public void cancel(UUID id) {
@@ -155,8 +206,8 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         if (runs.getFirst().cancelled()) return;
         boolean undoing = jdbc.queryForObject(
                 "SELECT EXISTS(SELECT FROM task_executions WHERE execution_id=? AND undo_of IS NOT NULL)", Boolean.class, id);
-        if (runs.getFirst().finished()) throw new ExecutionService.CannotCancelException("This run has already finished.");
-        if (undoing) throw new ExecutionService.CannotCancelException("This run has failed and is already being undone.");
+        if (runs.getFirst().finished()) throw new ExecutionService.RunStateException("This run has already finished.");
+        if (undoing) throw new ExecutionService.RunStateException("This run has failed and is already being undone.");
 
         jdbc.update("""
                 UPDATE workflow_executions SET cancelled_at=clock_timestamp(), failure_reason=coalesce(failure_reason, 'Cancelled')
@@ -390,18 +441,20 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     private boolean retry(Claim claim, String reason, String outcome, String finalReason, String finalOutcome) {
         var policy = lockExecution(claim.executionId());
         // Undo tasks keep their retries after a cancellation.
-        boolean cancelled = jdbc.queryForObject("""
-                SELECT e.cancelled_at IS NOT NULL AND t.undo_of IS NULL
+        record Progress(boolean cancelled, int earlierAttempts) {}
+        var progress = jdbc.queryForObject("""
+                SELECT e.cancelled_at IS NOT NULL AND t.undo_of IS NULL, t.earlier_attempts
                 FROM workflow_executions e JOIN task_executions t ON t.execution_id=e.id WHERE e.id=? AND t.task_id=?
-                """, Boolean.class, claim.executionId(), claim.task().id());
-        if (cancelled) {
+                """, (rs, row) -> new Progress(rs.getBoolean(1), rs.getInt(2)), claim.executionId(), claim.task().id());
+        int attempt = claim.businessAttempt() - progress.earlierAttempts();
+        if (progress.cancelled()) {
             return finish(claim, reason + ": run cancelled", outcome.equals("TIMED_OUT") ? outcome : "PERMANENT_FAILURE");
         }
-        if (claim.businessAttempt() >= policy.maxAttempts()) {
+        if (attempt >= policy.maxAttempts()) {
             return finish(claim, finalReason, finalOutcome);
         }
 
-        long delay = policy.delayMillis(claim.businessAttempt(), ThreadLocalRandom.current().nextDouble());
+        long delay = policy.delayMillis(attempt, ThreadLocalRandom.current().nextDouble());
         int changed = jdbc.update("""
                 UPDATE task_executions SET status='RETRY_WAIT', failure_reason=?,
                     next_attempt_at=clock_timestamp() + ? * interval '1 millisecond',

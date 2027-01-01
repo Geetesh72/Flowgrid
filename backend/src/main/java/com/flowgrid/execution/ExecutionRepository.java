@@ -19,6 +19,7 @@ interface ExecutionRepository {
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);
     boolean retry(Claim claim);
+    boolean retry(Claim claim, String reason);
     boolean timeout(Claim claim);
     boolean complete(Claim claim, String failure);
 }

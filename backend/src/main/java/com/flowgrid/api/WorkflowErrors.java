@@ -32,7 +32,7 @@ class WorkflowErrors {
                     "Expected name, tasks and an integer expectedBaseVersion.");
         }
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
-                "Expected a JSON workflow with id, name and tasks containing id, dependsOn and an optional integer timeoutMs.");
+                "Expected a JSON workflow with id, name and tasks containing id, dependsOn, an optional integer timeoutMs and an optional http request.");
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)

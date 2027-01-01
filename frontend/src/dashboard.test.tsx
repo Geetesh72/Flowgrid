@@ -109,6 +109,17 @@ it("validates dependency order and drops edges on removal", () => {
   expect(() =>
     parseTasks('[{"id":"a","dependsOn":[],"timeoutMs":"500"}]'),
   ).toThrow();
+  const call = (http: unknown) => JSON.stringify([{ ...task, http }]);
+  const url = "https://example.com";
+  const post = { method: "POST", url, body: { amount: 1 } };
+  expect(parseTasks(call(post))[0].http).toEqual(post);
+  for (const bad of [
+    null,
+    {},
+    { ...post, method: "GET" },
+    { method: "GET", url: "ftp://a" },
+  ])
+    expect(() => parseTasks(call(bad))).toThrow();
 });
 it("builds a registration with a dependency and checks empty workflows", async () => {
   const save = vi.spyOn(api, "save").mockResolvedValue(workflow);
@@ -123,13 +134,25 @@ it("builds a registration with a dependency and checks empty workflows", async (
   }
   await user.click(screen.getByRole("checkbox", { name: "source" }));
   await user.type(screen.getByLabelText("Timeout (ms)"), "1500");
+  await user.selectOptions(screen.getByLabelText("Action"), "POST");
+  await user.click(screen.getByText("Register workflow"));
+  expect(screen.getByRole("alert").textContent).toMatch(/full http/);
+  await user.type(screen.getByLabelText("URL"), "https://example.com/pay");
   await user.click(screen.getByText("Register workflow"));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(
       {
         id: "orders",
         name: "Orders",
-        tasks: [task, { id: "end", dependsOn: ["source"], timeoutMs: 1500 }],
+        tasks: [
+          task,
+          {
+            id: "end",
+            dependsOn: ["source"],
+            timeoutMs: 1500,
+            http: { method: "POST", url: "https://example.com/pay" },
+          },
+        ],
       },
       undefined,
     ),

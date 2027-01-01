@@ -19,6 +19,7 @@ flowchart LR
 
 - Create and version workflows using a visual editor or JSON.
 - Run independent tasks concurrently and recover interrupted work.
+- Call HTTP services from tasks, with internal addresses blocked by default.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
@@ -83,6 +84,18 @@ The following request bodies use the authenticated demo API at `http://127.0.0.1
 
 `timeoutMs` is optional and limits each attempt, from 1 ms to 24 hours. Without it, the engine default of 30 seconds applies (`flowgrid.execution.task-timeout-ms`). A run keeps the limits it started with. A timed out attempt is interrupted, recorded as `TIMED_OUT` and retried under the run policy. The simulated handler takes 100 ms, so a `timeoutMs` of 20 shows a timeout on every attempt.
 
+A task with `http` sends a real request. A task without it stays simulated.
+
+```json
+{"id": "charge", "dependsOn": ["validate"], "timeoutMs": 5000,
+ "http": {"method": "POST", "url": "https://api.example.com/charges", "body": {"amount": 1000}}}
+```
+
+- Any 2xx status succeeds. Connection errors and statuses 408, 425, 429 and 5xx are retried. Everything else fails at once, including redirects, which are never followed.
+- Every attempt of a task sends the same `Idempotency-Key`, so the service can ignore repeats.
+- Only public addresses are reachable. The check happens on the exact address used to connect. To reach a trusted internal service, an operator lists its `host:port` in `flowgrid.http.allowed-hosts`.
+- Response bodies are ignored for now. Custom headers are not supported, and definitions are readable by every tenant member, so never put secrets in a URL or body.
+
 **Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults or supply the complete run policy below.
 
 ```json
@@ -105,7 +118,7 @@ In a local [k6 test series](performance/workflows.js), all 1,637 accepted four-t
 
 ## Limits and troubleshooting
 
-FlowGrid is a local engineering project. It runs simulated tasks, uses single-node infrastructure and assumes a trusted Docker host. At-least-once execution requires provider-specific deduplication or reconciliation. A timeout cannot undo work the task already caused, and a handler that ignores interruption may still be running when its retry starts. The demo is unsuitable for public exposure or real payments.
+FlowGrid is a local engineering project. It runs simulated and basic HTTP tasks, uses single-node infrastructure and assumes a trusted Docker host. At-least-once execution requires provider-specific deduplication or reconciliation. A timeout cannot undo work the task already caused, and a handler that ignores interruption may still be running when its retry starts. The demo is unsuitable for public exposure or real payments.
 
 | Symptom | First check |
 |---|---|

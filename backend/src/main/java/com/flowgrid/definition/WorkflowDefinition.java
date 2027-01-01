@@ -21,6 +21,7 @@ public record WorkflowDefinition(Content content, int version, Instant createdAt
                     throw new IllegalArgumentException("timeoutMs must be between 1 and "
                             + WorkflowTask.MAX_TIMEOUT_MS + " for task: " + task.id());
                 }
+                if (task.http() != null) task.http().validate(task.id());
             }
         }
 

@@ -13,6 +13,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flowgrid.definition.HttpCall;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 import com.flowgrid.execution.WorkflowExecution.Snapshot;
@@ -30,14 +33,16 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     private final ApplicationEventPublisher events;
     private final RetryPolicy defaults;
     private final long defaultTimeoutMillis;
+    private final ObjectMapper json;
 
     public JdbcExecutionRepository(TenantScope tenant, JdbcTemplate jdbc, RetryPolicy defaults,
-                                   ApplicationEventPublisher events,
+                                   ApplicationEventPublisher events, ObjectMapper json,
                                    @Value("${flowgrid.execution.task-timeout-ms}") long defaultTimeoutMillis) {
         if (defaultTimeoutMillis < 1 || defaultTimeoutMillis > WorkflowTask.MAX_TIMEOUT_MS) {
             throw new IllegalArgumentException("task-timeout-ms must be between 1 and " + WorkflowTask.MAX_TIMEOUT_MS);
         }
         this.defaultTimeoutMillis = defaultTimeoutMillis;
+        this.json = json;
         this.events = events;
         this.defaults = defaults;
         this.tenant = tenant;
@@ -195,8 +200,21 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
-        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies), worker, token, businessAttempt,
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, httpCall(id, candidate.position())), worker, token, businessAttempt,
                 candidate.position(), candidate.timeout()));
+    }
+
+    // Versions are immutable, so the request is read from the definition instead of copied into each run.
+    private HttpCall httpCall(UUID id, int position) {
+        String call = jdbc.queryForObject("""
+                SELECT v.tasks->(?::int - 1)->>'http' FROM workflow_executions e
+                JOIN workflow_versions v USING (tenant_id, workflow_id, version) WHERE e.id=?
+                """, String.class, position, id);
+        try {
+            return call == null ? null : json.readValue(call, HttpCall.class);
+        } catch (JsonProcessingException error) {
+            throw new IllegalStateException("Cannot decode HTTP task", error);
+        }
     }
 
     private static final String OWNED = """
@@ -232,6 +250,12 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     public boolean retry(Claim claim) {
         return retry(claim, "Transient handler failure", "RETRY_SCHEDULED",
                 "Transient failure: retry limit reached", "RETRIES_EXHAUSTED");
+    }
+
+    @Override
+    @Transactional
+    public boolean retry(Claim claim, String reason) {
+        return retry(claim, reason, "RETRY_SCHEDULED", reason + ": retry limit reached", "RETRIES_EXHAUSTED");
     }
 
     @Override

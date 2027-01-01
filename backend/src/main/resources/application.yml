@@ -63,6 +63,9 @@ flowgrid:
       multiplier: 2
       max-delay-ms: 30000
       jitter: 0.2
+  http:
+    # Exact host:port pairs that HTTP tasks may call even if they are internal, separated by commas.
+    allowed-hosts: ""
   simulation:
     fail-first-payment: false
   security:

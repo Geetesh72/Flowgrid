@@ -111,6 +111,9 @@ class AccessTest extends AuthenticatedApi {
         call(developer, cancel, "", 403);
         call(viewer, cancel, "", 403);
         call(null, cancel, "", 401);
+        String retry = cancel.replace("/cancel", "/retry");
+        call(developer, retry, "", 403);
+        call(viewer, retry, "", 403);
     }
 
     @Test
@@ -130,6 +133,7 @@ class AccessTest extends AuthenticatedApi {
         call(south, path + "/events", null, 404);
         call(south, path + "/input", null, 404);
         call(south, path + "/cancel", "", 404);
+        call(south, path + "/retry", "", 404);
         call(south, path + "/output?taskId=first", null, 404);
         call(north, path + "/output?taskId=first", null, 200);
         call(south, "executions?cursor=" + run, null, 400);

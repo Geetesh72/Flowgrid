@@ -146,29 +146,36 @@ function Events({ run }: { run: Snapshot }) {
     </section>
   );
 }
-function Cancel({ id }: { id: string }) {
+function Change({
+  id,
+  label,
+  question,
+  danger = false,
+  request,
+}: {
+  id: string;
+  label: string;
+  question: string;
+  danger?: boolean;
+  request: (id: string) => Promise<Snapshot>;
+}) {
   const client = useQueryClient();
-  const cancel = useMutation({
-    mutationFn: () => api.cancel(id),
+  const change = useMutation({
+    mutationFn: () => request(id),
     onSuccess: (run) => client.setQueryData(["snapshot", id], run),
   });
   return (
     <>
       <button
-        className="danger"
-        disabled={cancel.isPending}
+        className={danger ? "danger" : "primary"}
+        disabled={change.isPending}
         onClick={() => {
-          if (
-            confirm(
-              "Cancel this run? Running tasks finish first, then completed tasks with an undo step are undone.",
-            )
-          )
-            cancel.mutate();
+          if (confirm(question)) change.mutate();
         }}
       >
-        {cancel.isPending ? "Cancelling…" : "Cancel run"}
+        {change.isPending ? "Sending…" : label}
       </button>
-      {cancel.error && <Failure error={cancel.error} />}
+      {change.error && <Failure error={change.error} />}
     </>
   );
 }
@@ -179,6 +186,10 @@ function SnapshotView({ run }: { run: Snapshot }) {
   const defined = run.tasks.filter((t) => !t.undoOf);
   const skipped = defined.filter((t) => t.status === "SKIPPED").length;
   const undos = run.tasks.filter((t) => t.undoOf);
+  // Once a run has been undone, only the undo itself can be retried.
+  const retryable = undos.length
+    ? undos.some((t) => t.status === "FAILED")
+    : run.status === "FAILED";
   return (
     <>
       <Title
@@ -195,7 +206,25 @@ function SnapshotView({ run }: { run: Snapshot }) {
       >
         {active(run) && !run.failureReason && (
           <Permission role="OPERATOR">
-            <Cancel id={run.executionId} />
+            <Change
+              key="cancel"
+              id={run.executionId}
+              label="Cancel run"
+              danger
+              question="Cancel this run? Running tasks finish first, then completed tasks with an undo step are undone."
+              request={api.cancel}
+            />
+          </Permission>
+        )}
+        {!active(run) && retryable && (
+          <Permission role="OPERATOR">
+            <Change
+              key="retry"
+              id={run.executionId}
+              label={undos.length ? "Retry failed undo" : "Retry failed tasks"}
+              question="Retry the failed tasks? Tasks that succeeded will not run again."
+              request={api.retry}
+            />
           </Permission>
         )}
         <Link className="btn" to={versionPath(run.workflowId, run.version)}>

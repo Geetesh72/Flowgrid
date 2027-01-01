@@ -77,6 +77,11 @@ public class ExecutionController {
         return ResponseEntity.accepted().body(executions.cancel(executionId));
     }
 
+    @PostMapping("/executions/{executionId}/retry")
+    ResponseEntity<WorkflowExecution.Snapshot> retry(@PathVariable UUID executionId) {
+        return ResponseEntity.accepted().body(executions.resume(executionId));
+    }
+
     // Separate from the snapshot, which the dashboard polls, because values can be large.
     @GetMapping("/executions/{executionId}/input")
     Value input(@PathVariable UUID executionId) {

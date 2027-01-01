@@ -103,6 +103,10 @@
       "value": ""
     },
     {
+      "key": "paymentAttempts",
+      "value": ""
+    },
+    {
       "key": "amount",
       "value": "500"
     },
@@ -1074,7 +1078,204 @@
       ]
     },
     {
-      "name": "5. Safety checks",
+      "name": "5. Retry a failed run",
+      "item": [
+        {
+          "name": "Create a workflow whose last task fails",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"workflowId\", \"retry-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{workflowId}}\",\n  \"name\": \"Retry example\",\n  \"tasks\": [\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"ship\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}/missing\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Neither task has an `undo`, so the run can continue after the failure."
+          },
+          "response": []
+        },
+        {
+          "name": "Start a run that will fail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
+                  "pm.collectionVariables.set(\"polls\", 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/1/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "1",
+                "executions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the failure",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"run failed\", () => pm.expect(run.status).to.eql(\"FAILED\"));",
+                  "  pm.collectionVariables.set(\"paymentAttempts\", run.tasks[0].attemptCount);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retry from the failed task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/retry",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "retry"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the retry",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"only the failed task ran again\", () => {",
+                  "    pm.expect(run.tasks[0].attemptCount).to.eql(Number(pm.collectionVariables.get(\"paymentAttempts\")));",
+                  "    pm.expect(run.tasks[1].attemptCount).to.eql(2);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            },
+            "description": "The target of `ship` is still missing, so it fails again. The payment is not repeated."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6. Safety checks",
       "item": [
         {
           "name": "Reject a call without a token",

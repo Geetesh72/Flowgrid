@@ -156,7 +156,7 @@ class CancelTest extends PostgresExecutionFixture {
                     try {
                         executions.cancel(id);
                         return true;
-                    } catch (ExecutionService.CannotCancelException finished) {
+                    } catch (ExecutionService.RunStateException finished) {
                         return false;
                     }
                 });

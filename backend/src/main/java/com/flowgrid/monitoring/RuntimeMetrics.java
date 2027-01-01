@@ -14,7 +14,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Component
 public class RuntimeMetrics {
     public enum Change {
-        ADMITTED, WORKFLOW_SUCCEEDED, WORKFLOW_FAILED, WORKFLOW_CANCELLED, TASK_SUCCEEDED, TASK_FAILED,
+        ADMITTED, WORKFLOW_SUCCEEDED, WORKFLOW_FAILED, WORKFLOW_CANCELLED, WORKFLOW_RESUMED, TASK_SUCCEEDED, TASK_FAILED,
         TASK_SKIPPED, RETRY_SCHEDULED, LEASE_RECOVERED, RECOVERY_EXHAUSTED, TASK_TIMED_OUT
     }
     public record Transition(Change change, int count) {

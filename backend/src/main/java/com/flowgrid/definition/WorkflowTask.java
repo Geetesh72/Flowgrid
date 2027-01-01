@@ -11,20 +11,25 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 /**
  * A task and the IDs of tasks that must finish before it can run.
  * A null timeout means the engine default applies when a run starts.
- * A task without an HTTP call is simulated.
+ * A task without an HTTP call is simulated. A task whose rule, called when, is false is skipped.
  */
 public record WorkflowTask(String id, List<String> dependsOn,
                            @JsonInclude(JsonInclude.Include.NON_NULL) Long timeoutMs,
                            @JsonInclude(JsonInclude.Include.NON_NULL) HttpCall http,
-                           @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, TaskInput> inputs) {
+                           @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, TaskInput> inputs,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) String when) {
     public static final long MAX_TIMEOUT_MS = 86_400_000;
 
     public WorkflowTask(String id, List<String> dependsOn) {
-        this(id, dependsOn, null, null, null);
+        this(id, dependsOn, null, null, null, null);
     }
 
     public WorkflowTask(String id, List<String> dependsOn, Long timeoutMs) {
-        this(id, dependsOn, timeoutMs, null, null);
+        this(id, dependsOn, timeoutMs, null, null, null);
+    }
+
+    public WorkflowTask(String id, List<String> dependsOn, Long timeoutMs, HttpCall http, Map<String, TaskInput> inputs) {
+        this(id, dependsOn, timeoutMs, http, inputs, null);
     }
 
     public WorkflowTask {

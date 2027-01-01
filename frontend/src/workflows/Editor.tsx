@@ -275,6 +275,22 @@ export default function Editor({ base }: { base?: Workflow }) {
                       />
                     </label>
                     <label className="mb-4">
+                      Run only if
+                      <input
+                        placeholder="Always"
+                        value={current.when ?? ""}
+                        onChange={(e) =>
+                          change({ when: e.target.value || undefined })
+                        }
+                      />
+                    </label>
+                    {current.when && (
+                      <p className="hint mb-4">
+                        For example, amount &gt; 10000. Use Edit JSON to define
+                        amount under inputs. Otherwise the task is skipped.
+                      </p>
+                    )}
+                    <label className="mb-4">
                       Action
                       <select
                         value={current.http?.method ?? ""}

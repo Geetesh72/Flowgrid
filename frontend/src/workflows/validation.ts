@@ -85,14 +85,17 @@ export function parseTasks(json: string): Task[] {
           (t.http !== null && typeof t.http === "object")) &&
         (t.inputs === undefined ||
           (t.inputs !== null && typeof t.inputs === "object")) &&
+        (t.when === undefined || typeof t.when === "string") &&
         (t.timeoutMs === undefined || typeof t.timeoutMs === "number") &&
         Object.keys(t).every((key) =>
-          ["id", "dependsOn", "timeoutMs", "http", "inputs"].includes(key),
+          ["id", "dependsOn", "timeoutMs", "http", "inputs", "when"].includes(
+            key,
+          ),
         ),
     )
   )
     throw new Error(
-      "Expected an array of tasks with only id, dependsOn and optional timeoutMs, http and inputs fields.",
+      "Expected an array of tasks with only id, dependsOn and optional timeoutMs, http, inputs and when fields.",
     );
   const error = graphError(tasks) ?? httpError(tasks);
   if (error) throw new Error(error);

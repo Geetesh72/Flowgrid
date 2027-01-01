@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.flowgrid.definition.Rule;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.execution.ExecutionRepository.Claim;
 import jakarta.annotation.PreDestroy;
@@ -127,7 +128,9 @@ public class ExecutionService implements AutoCloseable {
             JsonNode output = null;
             boolean transientFailure = false;
             boolean timedOut = false;
+            boolean skipped = false;
             var attempt = handlers.submit(() -> {
+                checkInputsAndRule(claim);
                 return handler.run(claim.context(), claim.task());
             });
             try {
@@ -135,7 +138,10 @@ public class ExecutionService implements AutoCloseable {
             } catch (TimeoutException expired) {
                 timedOut = true;
             } catch (ExecutionException error) {
-                if (error.getCause() instanceof TaskFailedException reported) {
+                if (error.getCause() instanceof SkipTaskException skip) {
+                    failure = skip.getMessage();
+                    skipped = true;
+                } else if (error.getCause() instanceof TaskFailedException reported) {
                     failure = reported.getMessage();
                     transientFailure = reported.retryable();
                 } else if (error.getCause() instanceof RetryableTaskException) transientFailure = true;
@@ -148,15 +154,37 @@ public class ExecutionService implements AutoCloseable {
             if (stopping) return;
             String reason = failure;
             JsonNode result = output;
-            boolean owned = timedOut ? traces.database("timeout", () -> repository.timeout(claim))
+            boolean owned = skipped ? traces.database("skip", () -> repository.skip(claim, reason))
+                    : timedOut ? traces.database("timeout", () -> repository.timeout(claim))
                     : transientFailure ? traces.database("retry", () -> reason == null ? repository.retry(claim) : repository.retry(claim, reason))
                     : traces.database("complete", () -> reason == null
                             ? repository.succeed(claim, result) : repository.complete(claim, reason));
-            span.logResult(!owned ? "stale_completion" : timedOut ? "task_timed_out" : transientFailure ? "transient_failure"
+            span.logResult(!owned ? "stale_completion" : skipped ? "task_skipped" : timedOut ? "task_timed_out" : transientFailure ? "transient_failure"
                     : failure == null ? "task_succeeded" : "task_failed");
         } finally {
             renewal.cancel(false);
         }
+    }
+
+    private static final class SkipTaskException extends Exception {
+        SkipTaskException(String reason) {
+            super(reason);
+        }
+    }
+
+    // Runs inside the attempt, so its time limit also covers the rule.
+    private static void checkInputsAndRule(Claim claim) throws SkipTaskException, TaskFailedException {
+        if (claim.skippedSource() != null) {
+            throw new SkipTaskException("Needs output of skipped task: " + claim.skippedSource());
+        }
+        for (String name : claim.task().inputs().keySet()) {
+            if (!claim.inputs().containsKey(name)) throw new TaskFailedException("Input " + name + " was not found", false);
+        }
+        String rule = claim.task().when();
+        if (rule == null) return;
+        Boolean answer = Rule.evaluate(rule, claim.inputs());
+        if (answer == null) throw new TaskFailedException("Rule has no answer for these inputs: " + rule, false);
+        if (!answer) throw new SkipTaskException("Rule was false: " + rule);
     }
 
     @Override

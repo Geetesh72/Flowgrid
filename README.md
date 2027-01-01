@@ -21,6 +21,7 @@ flowchart LR
 - Run independent tasks concurrently and recover interrupted work.
 - Call HTTP services from tasks, with internal addresses blocked by default.
 - Pass run input and task outputs into later requests.
+- Run or skip tasks with rules over run input and earlier outputs.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
@@ -117,6 +118,23 @@ Start it with `{"input": {"orderId": "A-100"}}`. Read stored values from `GET /e
 - A body value that is only `{{name}}` keeps its type, such as a number or object. URL values are encoded and can never change the host or path structure.
 - A missing input fails the task without a retry, because the stored data will not change.
 - Input, bodies and outputs are limited to 65,536 characters each. A response that is larger or is not JSON still succeeds, but has no output.
+
+### Rules
+
+Add `when` to run a task only if a condition is true. Otherwise the task is skipped and the run continues.
+
+```json
+{"id": "review", "dependsOn": ["payment"],
+ "inputs": {"amount": {"path": "/amount"}},
+ "when": "amount > 10000"}
+```
+
+Rules use the [Common Expression Language](https://cel.dev) and can only read the named `inputs` of their task. Other examples are `country in ["IN", "US"]`, `items.exists(i, i.price > 100)` and `has(order.coupon)`.
+
+- A rule is part of the workflow version, so changing it creates a new version and running work keeps the old one. Syntax errors and unknown names are rejected when saving.
+- Tasks that depend on a skipped task still run, so two branches can join again. A task that reads the output of a skipped task is skipped too.
+- A rule that has no answer, such as comparing text with a number, fails the task without a retry.
+- Rules have no clock or network access and stop after 10,000 loop steps, so a retry always gives the same answer.
 
 **Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults, or supply `input`, the complete run policy below, or both.
 

@@ -134,6 +134,7 @@ it("builds a registration with a dependency and checks empty workflows", async (
   }
   await user.click(screen.getByRole("checkbox", { name: "source" }));
   await user.type(screen.getByLabelText("Timeout (ms)"), "1500");
+  await user.type(screen.getByLabelText("Run only if"), "true");
   await user.selectOptions(screen.getByLabelText("Action"), "POST");
   await user.click(screen.getByText("Register workflow"));
   expect(screen.getByRole("alert").textContent).toMatch(/full http/);
@@ -150,6 +151,7 @@ it("builds a registration with a dependency and checks empty workflows", async (
             id: "end",
             dependsOn: ["source"],
             timeoutMs: 1500,
+            when: "true",
             http: { method: "POST", url: "https://example.com/pay" },
           },
         ],
@@ -268,7 +270,10 @@ it("starts a run with input and shows the input and task output", async () => {
   vi.spyOn(api, "snapshot").mockResolvedValue({
     ...snapshot,
     status: "SUCCEEDED",
-    tasks: [{ ...snapshot.tasks[0], status: "SUCCEEDED" }],
+    tasks: [
+      { ...snapshot.tasks[0], status: "SUCCEEDED" },
+      { ...snapshot.tasks[0], id: "review", status: "SKIPPED" },
+    ],
   });
   vi.spyOn(api, "attempts").mockResolvedValue({ rows: [], next: null });
   vi.spyOn(api, "events").mockResolvedValue({ rows: [], next: null });
@@ -299,6 +304,7 @@ it("starts a run with input and shows the input and task output", async () => {
   await user.click(screen.getByText("Start execution"));
   expect(await screen.findByText(/"A-100"/)).toBeTruthy();
   expect(await screen.findByText(/"r-1"/)).toBeTruthy();
+  expect(screen.getByText("1 of 2 succeeded, 1 skipped")).toBeTruthy();
   expect(start).toHaveBeenCalledWith("orders", 2, undefined, {
     orderId: "A-100",
   });

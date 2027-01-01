@@ -95,6 +95,10 @@
       "value": ""
     },
     {
+      "key": "amount",
+      "value": "500"
+    },
+    {
       "key": "polls",
       "value": "0"
     }
@@ -157,7 +161,7 @@
           "response": []
         },
         {
-          "name": "Change it: add a task and a time limit",
+          "name": "Change it: add a rule and a time limit",
           "event": [
             {
               "listen": "test",
@@ -186,14 +190,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Order pipeline\",\n  \"tasks\": [\n    {\n      \"id\": \"validate\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [\n        \"validate\"\n      ],\n      \"timeoutMs\": 5000\n    },\n    {\n      \"id\": \"lookup\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"order\": {\n          \"path\": \"/orderId\"\n        },\n        \"receipt\": {\n          \"task\": \"payment\",\n          \"path\": \"/receiptId\"\n        }\n      },\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}?order={{order}}&receipt={{receipt}}\"\n      }\n    },\n    {\n      \"id\": \"notification\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"timeoutMs\": 3000\n    }\n  ],\n  \"expectedBaseVersion\": 1\n}",
+              "raw": "{\n  \"name\": \"Order pipeline\",\n  \"tasks\": [\n    {\n      \"id\": \"validate\",\n      \"dependsOn\": []\n    },\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [\n        \"validate\"\n      ],\n      \"timeoutMs\": 5000\n    },\n    {\n      \"id\": \"lookup\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"order\": {\n          \"path\": \"/orderId\"\n        },\n        \"receipt\": {\n          \"task\": \"payment\",\n          \"path\": \"/receiptId\"\n        }\n      },\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}?order={{order}}&receipt={{receipt}}\"\n      }\n    },\n    {\n      \"id\": \"review\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"inputs\": {\n        \"amount\": {\n          \"path\": \"/amount\"\n        }\n      },\n      \"when\": \"amount > 10000\"\n    },\n    {\n      \"id\": \"notification\",\n      \"dependsOn\": [\n        \"review\"\n      ],\n      \"timeoutMs\": 3000\n    }\n  ],\n  \"expectedBaseVersion\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Versions never change after saving. An edit creates the next one, so old runs keep their definition."
+            "description": "Versions never change after saving. An edit creates the next one, so old runs keep their definition. The new `review` task only runs for amounts over 10000."
           },
           "response": []
         },
@@ -282,7 +286,8 @@
                 "exec": [
                   "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
                   "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
-                  "pm.collectionVariables.set(\"polls\", 0);"
+                  "pm.collectionVariables.set(\"polls\", 0);",
+                  "pm.collectionVariables.set(\"amount\", JSON.stringify(JSON.parse(pm.request.body.raw).input.amount));"
                 ]
               }
             }
@@ -305,13 +310,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-100 & more\"\n  },\n  \"retryPolicy\": {\n    \"maxAttempts\": 3,\n    \"initialDelayMs\": 1000,\n    \"multiplier\": 2,\n    \"maxDelayMs\": 30000,\n    \"jitter\": 0\n  }\n}",
+              "raw": "{\n  \"input\": {\n    \"orderId\": \"A-100 & more\",\n    \"amount\": 500\n  },\n  \"retryPolicy\": {\n    \"maxAttempts\": 3,\n    \"initialDelayMs\": 1000,\n    \"multiplier\": 2,\n    \"maxDelayMs\": 30000,\n    \"jitter\": 0\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "Change `amount` to 20000 and start again to see the review task run."
           },
           "response": []
         },
@@ -332,6 +338,11 @@
                   "} else {",
                   "  pm.collectionVariables.set(\"polls\", 0);",
                   "  pm.test(\"run succeeded\", () => pm.expect(run.status).to.eql(\"SUCCEEDED\"));",
+                  "  pm.test(\"rule skipped the review and the run carried on\", () => {",
+                  "    const amount = JSON.parse(pm.collectionVariables.get(\"amount\") || \"500\");",
+                  "    pm.expect(run.tasks[3].status).to.eql(amount > 10000 ? \"SUCCEEDED\" : \"SKIPPED\");",
+                  "    pm.expect(run.tasks[4].status).to.eql(\"SUCCEEDED\");",
+                  "  });",
                   "}"
                 ]
               }
@@ -507,13 +518,13 @@
                 "exec": [
                   "const run = pm.response.code === 200 ? pm.response.json() : {};",
                   "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
-                  "if ((!Array.isArray(run) || run.length < 6) && polls < 60) {",
+                  "if ((!Array.isArray(run) || run.length < 7) && polls < 60) {",
                   "  pm.collectionVariables.set(\"polls\", polls + 1);",
                   "  pm.execution.setNextRequest(pm.info.requestName);",
                   "  setTimeout(() => {}, 500);",
                   "} else {",
                   "  pm.collectionVariables.set(\"polls\", 0);",
-                  "  pm.test(\"start, four tasks and finish were audited\", () => pm.expect(run.length).to.be.at.least(6));",
+                  "  pm.test(\"start, five tasks and finish were audited\", () => pm.expect(run.length).to.be.at.least(7));",
                   "}"
                 ]
               }

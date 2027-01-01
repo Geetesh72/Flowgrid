@@ -9,10 +9,10 @@ import com.flowgrid.definition.WorkflowTask;
 
 interface ExecutionRepository {
     record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position,
-                 long timeoutMillis, Map<String, JsonNode> inputs) {
+                 long timeoutMillis, Map<String, JsonNode> inputs, String skippedSource) {
         Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position,
               long timeoutMillis) {
-            this(executionId, task, worker, token, businessAttempt, position, timeoutMillis, Map.of());
+            this(executionId, task, worker, token, businessAttempt, position, timeoutMillis, Map.of(), null);
         }
 
         TaskContext context() {
@@ -32,4 +32,6 @@ interface ExecutionRepository {
     boolean timeout(Claim claim);
     boolean complete(Claim claim, String failure);
     boolean succeed(Claim claim, JsonNode output);
+    /** Ends the task without running it. Tasks after it can still run. */
+    boolean skip(Claim claim, String reason);
 }

@@ -47,11 +47,12 @@ public record WorkflowDefinition(Content content, int version, Instant createdAt
                     if (input == null || !input.validPath()) {
                         throw new IllegalArgumentException("Input " + name + " needs a path that is empty or starts with / in task: " + task.id());
                     }
-                    // Only a task that must already have succeeded is sure to have an output.
+                    // Only an earlier task has finished for certain when this one starts.
                     if (input.task() != null && !earlier.contains(input.task())) {
                         throw new IllegalArgumentException("Input " + name + " must come from a task that " + task.id() + " depends on");
                     }
                 });
+                if (task.when() != null) Rule.validate(task.id(), task.when(), task.inputs().keySet());
                 if (task.http() != null) {
                     for (String name : Template.names(task.http())) {
                         if (!task.inputs().containsKey(name)) {

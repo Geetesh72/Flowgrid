@@ -23,6 +23,7 @@ flowchart LR
 - Pass run input and task outputs into later requests.
 - Run or skip tasks with rules over run input and earlier outputs.
 - Undo finished work in reverse order when a run fails.
+- Repeat a start request safely without creating a second run.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
@@ -171,7 +172,9 @@ When a run fails, FlowGrid waits for running branches, then adds a task such as 
 }
 ```
 
-A 202 response contains `executionId` and a Location for polling. A repeated start creates another execution. Follow the original Location to observe retries.
+A 202 response contains `executionId` and a Location for polling.
+
+Send an `Idempotency-Key` header, such as an order number or a UUID, to make a start safe to repeat after a lost response. The same key and request return the first run with `Idempotent-Replayed: true`, even if that run has finished or the engine is full. Using the key for a different request returns 422. Keys belong to the tenant, have 1 to 200 visible characters and last as long as the run. A start rejected with 503 does not use up its key. Without the header, every request creates another execution.
 
 ### Postman
 

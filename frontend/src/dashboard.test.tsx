@@ -287,6 +287,8 @@ it("starts a run with input and shows the input and task output", async () => {
     .mockResolvedValue({ value: { receiptId: "r-1" } });
   const start = vi
     .spyOn(api, "start")
+    .mockRejectedValueOnce(new Problem(0, "API unreachable."))
+    .mockRejectedValueOnce(new Problem(0, "API unreachable."))
     .mockResolvedValue({ executionId: "run" });
   const user = mount(
     <Routes>
@@ -304,13 +306,28 @@ it("starts a run with input and shows the input and task output", async () => {
   expect(start).not.toHaveBeenCalled();
   await user.clear(input);
   await user.click(input);
+  await user.paste('{"orderId":"A-99"}');
+  await user.click(screen.getByText("Start execution"));
+  await screen.findByText(/API unreachable/);
+  await user.clear(input);
+  await user.click(input);
   await user.paste('{"orderId":"A-100"}');
   await user.click(screen.getByText("Start execution"));
+  await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+  await user.click(await screen.findByText("Start execution"));
   expect(await screen.findByText(/"A-100"/)).toBeTruthy();
   expect(await screen.findByText(/"r-1"/)).toBeTruthy();
   expect(screen.getByText("1 of 2 succeeded, 1 skipped, 0 of 1 undone")).toBeTruthy();
-  expect(start).toHaveBeenCalledWith("orders", 2, undefined, {
-    orderId: "A-100",
-  });
+  expect(start).toHaveBeenLastCalledWith(
+    "orders",
+    2,
+    undefined,
+    { orderId: "A-100" },
+    expect.any(String),
+  );
+  // The repeat keeps its key. A different request gets a new one.
+  const keys = start.mock.calls.map((call) => call[4]);
+  expect(keys[2]).toBe(keys[1]);
+  expect(keys[1]).not.toBe(keys[0]);
   expect(output).toHaveBeenCalledWith("run", "source");
 });

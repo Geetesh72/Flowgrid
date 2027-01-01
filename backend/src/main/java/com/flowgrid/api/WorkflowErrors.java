@@ -4,6 +4,7 @@ import com.flowgrid.definition.api.WorkflowController;
 
 import com.flowgrid.execution.ExecutionService.CapacityExceededException;
 import com.flowgrid.execution.ExecutionService.ExecutionNotFoundException;
+import com.flowgrid.execution.ExecutionService.StartKeyReusedException;
 import com.flowgrid.execution.api.ExecutionController;
 import com.flowgrid.definition.WorkflowDefinitionService.StaleVersionException;
 import com.flowgrid.definition.WorkflowDefinitionService.DuplicateWorkflowException;
@@ -62,6 +63,12 @@ class WorkflowErrors {
     @ExceptionHandler(ExecutionNotFoundException.class)
     ProblemDetail missingExecution() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Execution not found.");
+    }
+
+    @ExceptionHandler(StartKeyReusedException.class)
+    ProblemDetail reusedKey() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY,
+                "This Idempotency-Key was already used for a different start request.");
     }
 
     @ExceptionHandler(CapacityExceededException.class)

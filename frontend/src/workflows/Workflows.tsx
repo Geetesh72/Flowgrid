@@ -1,5 +1,5 @@
 import { Permission } from "../auth/Guard";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, GitBranch, Play, Plus, Search } from "lucide-react";
@@ -107,11 +107,17 @@ export function Workflows() {
 function Launch({ workflow: w }: { workflow: Workflow }) {
   const [custom, set] = useState(false);
   const [inputError, setInputError] = useState("");
+  const sent = useRef({ request: "", key: "" });
   const navigate = useNavigate(),
     client = useQueryClient();
   const start = useMutation({
-    mutationFn: ({ policy, input }: { policy?: Policy; input?: unknown }) =>
-      api.start(w.id, w.version, policy, input),
+    mutationFn: ({ policy, input }: { policy?: Policy; input?: unknown }) => {
+      // If a response was lost, trying again must not start a second run.
+      const request = JSON.stringify([policy, input]);
+      if (sent.current.request !== request)
+        sent.current = { request, key: crypto.randomUUID() };
+      return api.start(w.id, w.version, policy, input, sent.current.key);
+    },
     onSuccess: (r) => {
       client.invalidateQueries({ queryKey: ["runs"] });
       navigate(runPath(r.executionId));

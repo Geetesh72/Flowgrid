@@ -109,14 +109,18 @@ async function request(path: string, options?: RequestInit) {
   }
   return response;
 }
-async function post<T>(path: string, body?: unknown): Promise<T> {
+async function post<T>(
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   return (
     await request(path, {
       method: "POST",
       ...(body === undefined
-        ? {}
+        ? { headers }
         : {
-            headers: { "Content-Type": "application/json" },
+            headers: { ...headers, "Content-Type": "application/json" },
             body: JSON.stringify(body),
           }),
     })
@@ -152,12 +156,20 @@ export const api = {
           tasks,
           expectedBaseVersion: base,
         }),
-  start: (id: string, v: number, policy?: Policy, input?: unknown) =>
+  // Repeating a start with the same key returns the first run.
+  start: (
+    id: string,
+    v: number,
+    policy: Policy | undefined,
+    input: unknown,
+    key: string,
+  ) =>
     post<{ executionId: string }>(
       versionPath(id, v) + "/executions",
       policy || input !== undefined
         ? { retryPolicy: policy, input }
         : undefined,
+      { "Idempotency-Key": key },
     ),
   runs: (filters: Filters, cursor: string, limit?: number) =>
     page<Summary>("/executions", cursor, filters, limit),

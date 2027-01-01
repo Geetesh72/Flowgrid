@@ -62,29 +62,40 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     @Override
     @Transactional
     public UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy) {
-        return create(definition, capacity, policy, null);
+        return admit(definition, capacity, policy, null, null).executionId();
     }
 
     @Override
     @Transactional
-    public UUID create(WorkflowDefinition definition, int capacity, RetryPolicy override, JsonNode input) {
+    public ExecutionService.Admission admit(WorkflowDefinition definition, int capacity, RetryPolicy override, JsonNode input, StartKey key) {
         var policy = override == null ? defaults : override;
         // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
         jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
+        String owner = tenant.id();
+        if (key != null) {
+            record Previous(UUID id, String fingerprint) {}
+            var previous = jdbc.query("""
+                    SELECT id, start_fingerprint FROM workflow_executions WHERE tenant_id=? AND start_key=?
+                    """, (rs, row) -> new Previous(rs.getObject(1, UUID.class), rs.getString(2)), owner, key.key());
+            if (!previous.isEmpty()) {
+                if (!previous.getFirst().fingerprint().equals(key.fingerprint())) throw new ExecutionService.StartKeyReusedException();
+                return new ExecutionService.Admission(previous.getFirst().id(), true);
+            }
+        }
         int active = jdbc.queryForObject("""
                 SELECT count(*) FROM workflow_executions WHERE status IN ('QUEUED','RUNNING')
                 """, Integer.class);
         if (active >= capacity) throw new ExecutionService.CapacityExceededException();
 
-        String owner = tenant.id();
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO workflow_executions(tenant_id, id, workflow_id, version, retry_limit, initial_delay_ms,
-                                                multiplier, max_delay_ms, jitter, input)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+                                                multiplier, max_delay_ms, jitter, input, start_key, start_fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
                 """, owner, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
                 policy.multiplier(), policy.maxDelayMs(), policy.jitter(),
-                input == null ? null : input.toString());
+                input == null ? null : input.toString(),
+                key == null ? null : key.key(), key == null ? null : key.fingerprint());
         jdbc.update("""
                 INSERT INTO task_executions(execution_id, task_id, position, timeout_ms)
                 SELECT ?, task->>'id', ordinal, coalesce((task->>'timeoutMs')::bigint, ?)
@@ -99,7 +110,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 WHERE v.tenant_id = ? AND v.workflow_id = ? AND v.version = ?
                 """, id, owner, definition.id(), definition.version());
         events.publishEvent(new Transition(ADMITTED));
-        return id;
+        return new ExecutionService.Admission(id, false);
     }
 
     @Override

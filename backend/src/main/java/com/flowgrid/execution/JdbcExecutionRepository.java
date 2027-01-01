@@ -19,6 +19,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flowgrid.definition.TaskInput;
+import com.flowgrid.definition.UndoTask;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 import com.flowgrid.execution.WorkflowExecution.Snapshot;
@@ -107,7 +108,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         return jdbc.query("""
                 SELECT e.*, t.task_id, t.status AS task_status, t.attempt_count, t.business_attempt, t.next_attempt_at,
                        t.started_at AS task_start, t.finished_at AS task_finish, t.failure_reason AS task_reason,
-                       t.timeout_ms
+                       t.timeout_ms, t.undo_of
                 FROM workflow_executions e JOIN task_executions t ON t.execution_id = e.id
                 WHERE e.tenant_id=? AND e.id = ? ORDER BY t.position
                 """, rs -> {
@@ -124,7 +125,7 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 tasks.add(new TaskSnapshot(rs.getString("task_id"), TaskStatus.valueOf(rs.getString("task_status")),
                         rs.getInt("attempt_count"), rs.getInt("business_attempt"), time(rs, "next_attempt_at"),
                         time(rs, "task_start"), time(rs, "task_finish"),
-                        rs.getString("task_reason"), rs.getLong("timeout_ms")));
+                        rs.getString("task_reason"), rs.getLong("timeout_ms"), rs.getString("undo_of")));
             } while (rs.next());
             return Optional.of(new Snapshot(id, workflow, version, status, created, started, finished, reason, tasks));
         }, tenant.id(), id);
@@ -160,14 +161,15 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 """, UUID.class);
         if (runs.isEmpty()) return Optional.empty();
         UUID id = runs.getFirst();
-        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken, int position, long timeout) {}
+        record Candidate(String task, int businessAttempt, int claims, UUID expiredToken, int position, long timeout,
+                         String undoOf) {}
         var candidates = jdbc.query("""
-                SELECT task_id, business_attempt, claim_in_attempt, claim_token, position, timeout_ms
+                SELECT task_id, business_attempt, claim_in_attempt, claim_token, position, timeout_ms, undo_of
                 FROM task_executions t WHERE execution_id = ? AND
                 """ + ELIGIBLE + """
                 ORDER BY lease_until NULLS LAST, position LIMIT 1 FOR UPDATE SKIP LOCKED
                 """, (rs, row) -> new Candidate(rs.getString(1), rs.getInt(2),
-                        rs.getInt(3), rs.getObject(4, UUID.class), rs.getInt(5), rs.getLong(6)), id);
+                        rs.getInt(3), rs.getObject(4, UUID.class), rs.getInt(5), rs.getLong(6), rs.getString(7)), id);
         if (candidates.isEmpty()) return Optional.empty();
 
         var candidate = candidates.getFirst();
@@ -213,18 +215,26 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
-        var definition = definition(id, candidate.position());
+        boolean undoing = candidate.undoOf() != null;
+        var definition = definition(id, undoing ? candidate.undoOf() : task);
+        if (undoing) {
+            var undo = definition.undo();
+            // Input from a skipped task is reported as missing here, because skipping an undo would hide a problem.
+            return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, undo.http(), undo.inputs()),
+                    worker, token, businessAttempt, candidate.position(), candidate.timeout(), resolve(id, undo.inputs()), null));
+        }
         return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, definition.http(), definition.inputs(), definition.when()),
                 worker, token, businessAttempt, candidate.position(), candidate.timeout(), resolve(id, definition.inputs()),
                 skippedSource(id, definition.inputs())));
     }
 
     // Versions are immutable, so these settings are read from the definition instead of copied into each run.
-    private WorkflowTask definition(UUID id, int position) {
+    private WorkflowTask definition(UUID id, String task) {
         return json(jdbc.queryForObject("""
-                SELECT v.tasks->(?::int - 1) FROM workflow_executions e
-                JOIN workflow_versions v USING (tenant_id, workflow_id, version) WHERE e.id=?
-                """, String.class, position, id), WorkflowTask.class);
+                SELECT v.tasks->(t.position - 1) FROM workflow_executions e
+                JOIN workflow_versions v USING (tenant_id, workflow_id, version)
+                JOIN task_executions t ON t.execution_id=e.id WHERE e.id=? AND t.task_id=?
+                """, String.class, id, task), WorkflowTask.class);
     }
 
     private Map<String, JsonNode> resolve(UUID id, Map<String, TaskInput> inputs) {
@@ -399,9 +409,13 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                     """, id, failedTask, id, "Prerequisite failed: " + failedTask, id);
             if (skipped > 0) events.publishEvent(new Transition(TASK_SKIPPED, skipped));
             jdbc.update("""
-                    UPDATE workflow_executions SET failure_reason=coalesce(failure_reason, ?) WHERE id=?
-                    """, "Task failed: " + failedTask, id);
+                    UPDATE workflow_executions e SET failure_reason=CASE
+                        WHEN t.undo_of IS NULL THEN coalesce(e.failure_reason, 'Task failed: ' || t.task_id)
+                        ELSE e.failure_reason || '. Undo failed: ' || t.undo_of END
+                    FROM task_executions t WHERE e.id=? AND t.execution_id=e.id AND t.task_id=?
+                    """, id, failedTask);
         }
+        if (planUndo(id)) return;
         var terminal = jdbc.queryForList("""
                 UPDATE workflow_executions SET finished_at=clock_timestamp(),
                     status=CASE WHEN failure_reason IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END
@@ -412,5 +426,39 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         if (!terminal.isEmpty()) {
             events.publishEvent(new Transition("SUCCEEDED".equals(terminal.getFirst()) ? WORKFLOW_SUCCEEDED : WORKFLOW_FAILED));
         }
+    }
+
+    /**
+     * Once a failed run has nothing left to do, adds an undo task for every finished task that defines one.
+     * The run stays RUNNING until they finish. Called with the parent locked, so this happens once.
+     */
+    private boolean planUndo(UUID id) {
+        int planned = jdbc.update("""
+                INSERT INTO task_executions(execution_id, task_id, position, timeout_ms, undo_of)
+                SELECT e.id, ? || t.task_id, t.position + jsonb_array_length(v.tasks), t.timeout_ms, t.task_id
+                FROM workflow_executions e JOIN workflow_versions v USING (tenant_id, workflow_id, version)
+                JOIN task_executions t ON t.execution_id=e.id
+                WHERE e.id=? AND e.failure_reason IS NOT NULL AND t.status='SUCCEEDED'
+                  AND jsonb_typeof(v.tasks->(t.position - 1)->'undo')='object'
+                  AND NOT EXISTS (SELECT 1 FROM task_executions o WHERE o.execution_id=e.id
+                      AND (o.undo_of IS NOT NULL OR o.status IN ('PENDING','RUNNING','RETRY_WAIT')))
+                """, UndoTask.PREFIX, id);
+        if (planned == 0) return false;
+        // Later work is undone first, even if tasks between the two have nothing to undo.
+        jdbc.update("""
+                WITH RECURSIVE later(task_id, descendant) AS (
+                    SELECT u.undo_of, d.task_id FROM task_executions u
+                    JOIN task_dependencies d ON d.execution_id=u.execution_id AND d.prerequisite_id=u.undo_of
+                    WHERE u.execution_id=?
+                    UNION
+                    SELECT l.task_id, d.task_id FROM later l
+                    JOIN task_dependencies d ON d.execution_id=? AND d.prerequisite_id=l.descendant
+                )
+                INSERT INTO task_dependencies(execution_id, task_id, prerequisite_id, position)
+                SELECT u.execution_id, ? || l.task_id, u.task_id,
+                       row_number() OVER (PARTITION BY l.task_id ORDER BY u.position)
+                FROM later l JOIN task_executions u ON u.execution_id=? AND u.undo_of=l.descendant
+                """, id, id, UndoTask.PREFIX, id);
+        return true;
     }
 }

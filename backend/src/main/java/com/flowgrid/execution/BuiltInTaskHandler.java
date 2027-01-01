@@ -3,6 +3,7 @@ package com.flowgrid.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.flowgrid.definition.Template;
+import com.flowgrid.definition.UndoTask;
 import com.flowgrid.definition.WorkflowTask;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -41,6 +42,10 @@ class BuiltInTaskHandler implements TaskHandler {
                 throw new RetryableTaskException("Simulated lost payment acknowledgement");
             }
             return JsonNodeFactory.instance.objectNode().put("receiptId", receipt.toString());
+        }
+        if (task.id().equals(UndoTask.PREFIX + "payment")) {
+            var receipt = payments.refund(context.executionId() + ":payment");
+            return receipt == null ? null : JsonNodeFactory.instance.objectNode().put("refundedReceiptId", receipt.toString());
         }
         return null;
     }

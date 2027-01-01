@@ -22,6 +22,7 @@ flowchart LR
 - Call HTTP services from tasks, with internal addresses blocked by default.
 - Pass run input and task outputs into later requests.
 - Run or skip tasks with rules over run input and earlier outputs.
+- Undo finished work in reverse order when a run fails.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
@@ -135,6 +136,26 @@ Rules use the [Common Expression Language](https://cel.dev) and can only read th
 - Tasks that depend on a skipped task still run, so two branches can join again. A task that reads the output of a skipped task is skipped too.
 - A rule that has no answer, such as comparing text with a number, fails the task without a retry.
 - Rules have no clock or network access and stop after 10,000 loop steps, so a retry always gives the same answer.
+
+### Undoing work after a failure
+
+Add `undo` to a task whose effect must be reversed if a later task fails.
+
+```json
+{"id": "reserve", "dependsOn": ["payment"],
+ "http": {"method": "POST", "url": "https://api.example.com/reservations"},
+ "undo": {
+   "inputs": {"id": {"task": "reserve", "path": "/id"}},
+   "http": {"method": "DELETE", "url": "https://api.example.com/reservations/{{id}}"}
+ }}
+```
+
+When a run fails, FlowGrid waits for running branches, then adds a task such as `undo:reserve` for each finished task that has an `undo`. Later work is undone first. The run stays `RUNNING` until this ends and then becomes `FAILED`. A simulated task uses `"undo": {}`, which refunds the simulated payment.
+
+- Undo tasks get the same retries, time limits, crash recovery, history and audit events as other tasks.
+- If an undo fails, the run reports it and leaves the work before it in place, because that work may still be needed. Other branches are still undone. Someone must then resolve the rest by hand.
+- Only tasks that succeeded are undone. A task that timed out may still have had an effect, so check those with the service.
+- Undo requests can repeat after a crash. They send a stable `Idempotency-Key` that differs from the key of the original request.
 
 **Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults, or supply `input`, the complete run policy below, or both.
 

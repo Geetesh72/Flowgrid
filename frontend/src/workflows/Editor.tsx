@@ -334,6 +334,22 @@ export default function Editor({ base }: { base?: Workflow }) {
                         </p>
                       </div>
                     )}
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={!!current.undo}
+                        onChange={(e) =>
+                          change({ undo: e.target.checked ? {} : undefined })
+                        }
+                      />
+                      Undo if the run fails later
+                    </label>
+                    {current.undo && current.http && !current.undo.http && (
+                      <p className="hint mb-4">
+                        Use Edit JSON to add the http request that undoes this
+                        task.
+                      </p>
+                    )}
                     <button
                       type="button"
                       className="danger"

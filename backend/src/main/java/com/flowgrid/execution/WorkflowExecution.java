@@ -13,7 +13,8 @@ public final class WorkflowExecution {
         public Snapshot { tasks = List.copyOf(tasks); }
     }
 
+    /** undoOf names the task that an undo task reverses, and is null for tasks in the definition. */
     public record TaskSnapshot(String id, TaskStatus status, int attemptCount, int businessAttempt, Instant nextAttemptAt,
                                Instant startedAt,
-                               Instant finishedAt, String failureReason, long timeoutMs) {}
+                               Instant finishedAt, String failureReason, long timeoutMs, String undoOf) {}
 }

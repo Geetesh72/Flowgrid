@@ -39,6 +39,7 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     private static final List<String> KEYS = new CopyOnWriteArrayList<>();
     private static final List<String> BODIES = new CopyOnWriteArrayList<>();
     private static final List<String> ORDERS = new CopyOnWriteArrayList<>();
+    private static final List<String> SAGA = new CopyOnWriteArrayList<>();
     private static final AtomicInteger REVIEWS = new AtomicInteger();
     private static HttpServer server;
     private static ServerSocket silent;
@@ -58,6 +59,10 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
             ORDERS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath() + " "
                     + new String(exchange.getRequestBody().readAllBytes()));
             reply(exchange, "{\"receipt\":{\"id\":\"r 1\",\"total\":12.5}}");
+        });
+        server.createContext("/saga", exchange -> {
+            SAGA.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
+            reply(exchange, "{\"id\":\"o 1\"}");
         });
         server.createContext("/review", exchange -> {
             REVIEWS.incrementAndGet();
@@ -87,6 +92,8 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     }
 
     @Autowired TestRestTemplate http;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired SimulatedPaymentProvider payments;
 
     private ResponseEntity<JsonNode> post(String path, String json) {
         var headers = new HttpHeaders();
@@ -261,6 +268,28 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
         assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(invalid.getBody().path("detail").asText()).contains("amuont");
         assertThat(post(WORKFLOWS, task.formatted("rule-good", "amount > 1")).getBody().at("/tasks/0/when").asText()).isEqualTo("amount > 1");
+    }
+
+    @Test
+    void failedRunRefundsThePaymentAndCallsTheUndoRequest() {
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        var run = start("saga", """
+                [{"id":"payment","dependsOn":[],"undo":{}},
+                 {"id":"order","dependsOn":["payment"],"http":{"method":"POST","url":"%1$s/saga"},
+                  "undo":{"inputs":{"id":{"task":"order","path":"/id"}},"http":{"method":"DELETE","url":"%1$s/saga/{{id}}"}}},
+                 {"id":"ship","dependsOn":["order"],"http":{"method":"GET","url":"%1$s/missing"}}]
+                """.formatted(base), null, "FAILED");
+        assertThat(SAGA).containsExactly("POST /saga", "DELETE /saga/o%201");
+        var tasks = http.getForObject(run, JsonNode.class).path("tasks");
+        assertThat(tasks.findValuesAsText("id")).containsExactly("payment", "order", "ship", "undo:payment", "undo:order");
+        assertThat(tasks.findValuesAsText("status")).containsExactly("SUCCEEDED", "SUCCEEDED", "FAILED", "SUCCEEDED", "SUCCEEDED");
+        assertThat(value(run + "/output?taskId=undo:payment").path("refundedReceiptId").asText())
+                .isEqualTo(value(run + "/output?taskId=payment").path("receiptId").asText());
+        String key = run.substring(run.lastIndexOf('/') + 1) + ":payment";
+        var refunded = jdbc.queryForObject("SELECT refunded_at FROM simulated_payments WHERE idempotency_key=?", java.sql.Timestamp.class, key);
+        assertThat(refunded).isNotNull();
+        assertThat(payments.refund(key)).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT refunded_at FROM simulated_payments WHERE idempotency_key=?", java.sql.Timestamp.class, key)).isEqualTo(refunded);
     }
 
     @Test

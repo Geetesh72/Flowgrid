@@ -35,5 +35,15 @@ public class SimulatedPaymentProvider {
         }, key);
     }
 
+    /** Repeating a refund changes nothing. Returns null if there was no such charge. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public UUID refund(String key) {
+        var receipts = jdbc.queryForList("""
+                UPDATE simulated_payments SET refunded_at=coalesce(refunded_at, clock_timestamp())
+                WHERE idempotency_key=? RETURNING receipt_id
+                """, UUID.class, key);
+        return receipts.isEmpty() ? null : receipts.getFirst();
+    }
+
     public static final class InputMismatchException extends RuntimeException {}
 }

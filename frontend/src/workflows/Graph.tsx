@@ -28,6 +28,7 @@ export default function Graph({
   const levels = depths(tasks);
   const indexes = new Map(tasks.map((t, i) => [t.id, String(i)]));
   const state = new Map(runs?.map((t) => [t.id, t.status]));
+  const undone = new Map(runs?.map((t) => [t.undoOf, t.status]));
   const widths = new Map<number, number>();
   const rows = tasks.map(({ id }) => {
     const level = levels.get(id) ?? 0;
@@ -37,7 +38,8 @@ export default function Graph({
   });
   const nodes: Node[] = tasks.map(({ id, when }, i) => {
     const { level, row } = rows[i],
-      status = state.get(id);
+      status = state.get(id),
+      undo = undone.get(id);
     return {
       id: String(i),
       position: {
@@ -56,6 +58,11 @@ export default function Graph({
             </div>
             {when && <div className="hint truncate">if {when}</div>}
             {status && <Badge value={status} />}
+            {undo && (
+              <div className="hint">
+                undo <Badge value={undo} />
+              </div>
+            )}
           </div>
         ),
       },

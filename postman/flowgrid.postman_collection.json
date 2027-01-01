@@ -590,7 +590,173 @@
       ]
     },
     {
-      "name": "3. Safety checks",
+      "name": "3. Undo after a failure",
+      "item": [
+        {
+          "name": "Create a workflow that fails after paying",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"workflowId\", \"undo-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{workflowId}}\",\n  \"name\": \"Undo example\",\n  \"tasks\": [\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [],\n      \"undo\": {}\n    },\n    {\n      \"id\": \"reserve\",\n      \"dependsOn\": [\n        \"payment\"\n      ],\n      \"undo\": {}\n    },\n    {\n      \"id\": \"ship\",\n      \"dependsOn\": [\n        \"reserve\"\n      ],\n      \"http\": {\n        \"method\": \"GET\",\n        \"url\": \"{{taskTarget}}/missing\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "`ship` always fails, so the two tasks before it must be undone."
+          },
+          "response": []
+        },
+        {
+          "name": "Start the failing run",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
+                  "pm.collectionVariables.set(\"polls\", 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/1/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "1",
+                "executions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the undo to finish",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"later work was undone first\", () => {",
+                  "    pm.expect(run.status).to.eql(\"FAILED\");",
+                  "    const [payment, reserve] = [\"payment\", \"reserve\"].map((id) => run.tasks.find((t) => t.undoOf === id));",
+                  "    pm.expect([payment.status, reserve.status]).to.eql([\"SUCCEEDED\", \"SUCCEEDED\"]);",
+                  "    pm.expect(Date.parse(payment.startedAt) >= Date.parse(reserve.finishedAt)).to.eql(true);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read the refund",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"read\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"payment was refunded\", () => pm.expect(pm.response.json().value.refundedReceiptId).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/output?taskId=undo:payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "output"
+              ],
+              "query": [
+                {
+                  "key": "taskId",
+                  "value": "undo:payment"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Safety checks",
       "item": [
         {
           "name": "Reject a call without a token",

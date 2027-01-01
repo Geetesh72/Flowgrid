@@ -27,9 +27,6 @@ class BuiltInTaskHandler implements TaskHandler {
 
     @Override
     public JsonNode run(TaskContext context, WorkflowTask task) throws Exception {
-        for (String name : task.inputs().keySet()) {
-            if (!context.inputs().containsKey(name)) throw new TaskFailedException("Input " + name + " was not found", false);
-        }
         if (task.http() != null) {
             try {
                 return http.run(context, Template.fill(task.http(), context.inputs()));

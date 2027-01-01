@@ -6,6 +6,7 @@ export type Task = {
   timeoutMs?: number;
   http?: HttpCall;
   inputs?: Record<string, { task?: string; path: string }>;
+  when?: string;
 };
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };

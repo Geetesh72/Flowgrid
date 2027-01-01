@@ -137,13 +137,15 @@ public class JdbcExecutionRepository implements ExecutionRepository {
 
     // Only the execution row is locked here. Recheck eligibility in a fresh statement after locking:
     // a heartbeat can extend a lease without locking the execution.
+    // A skipped prerequisite counts as finished. After a failure every descendant is skipped in the same
+    // transaction, so a pending task never sees a prerequisite that was skipped for that reason.
     private static final String ELIGIBLE = """
             (t.status = 'RUNNING' AND t.lease_until <= statement_timestamp()
              OR (t.status = 'PENDING' OR (t.status = 'RETRY_WAIT' AND t.next_attempt_at <= statement_timestamp()))
                 AND NOT EXISTS (
                  SELECT 1 FROM task_dependencies d
                  JOIN task_executions p ON p.execution_id = d.execution_id AND p.task_id = d.prerequisite_id
-                 WHERE d.execution_id = t.execution_id AND d.task_id = t.task_id AND p.status <> 'SUCCEEDED'))
+                 WHERE d.execution_id = t.execution_id AND d.task_id = t.task_id AND p.status NOT IN ('SUCCEEDED','SKIPPED')))
             """;
 
     @Override
@@ -212,8 +214,9 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
         var definition = definition(id, candidate.position());
-        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, definition.http(), definition.inputs()),
-                worker, token, businessAttempt, candidate.position(), candidate.timeout(), resolve(id, definition.inputs())));
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, definition.http(), definition.inputs(), definition.when()),
+                worker, token, businessAttempt, candidate.position(), candidate.timeout(), resolve(id, definition.inputs()),
+                skippedSource(id, definition.inputs())));
     }
 
     // Versions are immutable, so these settings are read from the definition instead of copied into each run.
@@ -241,6 +244,15 @@ public class JdbcExecutionRepository implements ExecutionRepository {
             if (value != null && !value.isMissingNode()) found.put(name, value);
         });
         return found;
+    }
+
+    private String skippedSource(UUID id, Map<String, TaskInput> inputs) {
+        for (var input : inputs.values()) {
+            if (input.task() != null && jdbc.queryForObject("""
+                    SELECT status='SKIPPED' FROM task_executions WHERE execution_id=? AND task_id=?
+                    """, Boolean.class, id, input.task())) return input.task();
+        }
+        return null;
     }
 
     private <T> T json(String text, Class<T> type) {
@@ -281,6 +293,13 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                     output.toString(), claim.executionId(), claim.task().id());
         }
         return true;
+    }
+
+    @Override
+    @Transactional
+    public boolean skip(Claim claim, String reason) {
+        lockExecution(claim.executionId());
+        return finish(claim, "SKIPPED", reason, "SKIPPED");
     }
 
     private RetryPolicy lockExecution(UUID id) {
@@ -333,17 +352,25 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     }
 
     private boolean finish(Claim claim, String failure, String outcome) {
+        return finish(claim, failure == null ? "SUCCEEDED" : "FAILED", failure, outcome);
+    }
+
+    private boolean finish(Claim claim, String status, String reason, String outcome) {
         UUID id = claim.executionId();
         int changed = jdbc.update("""
                 UPDATE task_executions SET status=?, failure_reason=?, finished_at=clock_timestamp(),
                     worker_id=NULL, claim_token=NULL, lease_until=NULL
-                """ + OWNED, failure == null ? "SUCCEEDED" : "FAILED", failure, id, claim.task().id(),
+                """ + OWNED, status, reason, id, claim.task().id(),
                 claim.worker(),
                 claim.token(), claim.businessAttempt());
         if (changed == 0) return false;
-        events.publishEvent(new Transition(failure == null ? TASK_SUCCEEDED : TASK_FAILED));
-        finishHistory(claim.token(), outcome, failure);
-        finalizeRun(id, failure == null ? null : claim.task().id());
+        events.publishEvent(new Transition(switch (status) {
+            case "SUCCEEDED" -> TASK_SUCCEEDED;
+            case "SKIPPED" -> TASK_SKIPPED;
+            default -> TASK_FAILED;
+        }));
+        finishHistory(claim.token(), outcome, reason);
+        finalizeRun(id, status.equals("FAILED") ? claim.task().id() : null);
         return true;
     }
 

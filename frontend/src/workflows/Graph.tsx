@@ -35,7 +35,7 @@ export default function Graph({
     widths.set(level, row + 1);
     return { level, row };
   });
-  const nodes: Node[] = tasks.map(({ id }, i) => {
+  const nodes: Node[] = tasks.map(({ id, when }, i) => {
     const { level, row } = rows[i],
       status = state.get(id);
     return {
@@ -49,11 +49,12 @@ export default function Graph({
       className: selected === id ? "picked" : "",
       data: {
         label: (
-          <div title={id}>
+          <div title={when ? id + "\nRuns only if " + when : id}>
             <div className="flex items-center gap-2">
               <Boxes size={15} />
               <code className="truncate">{id}</code>
             </div>
+            {when && <div className="hint truncate">if {when}</div>}
             {status && <Badge value={status} />}
           </div>
         ),

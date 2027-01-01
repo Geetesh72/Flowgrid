@@ -148,6 +148,7 @@ function SnapshotView({ run }: { run: Snapshot }) {
   const [selected, select] = useState(run.tasks[0].id);
   const task = run.tasks.find((t) => t.id === selected)!;
   const workflow = useVersion(run.workflowId, run.version);
+  const skipped = run.tasks.filter((t) => t.status === "SKIPPED").length;
   return (
     <>
       <Title
@@ -173,6 +174,7 @@ function SnapshotView({ run }: { run: Snapshot }) {
           <span aria-live="polite">
             {run.tasks.filter((t) => t.status === "SUCCEEDED").length} of{" "}
             {run.tasks.length} succeeded
+            {skipped > 0 && ", " + skipped + " skipped"}
           </span>
         </div>
         <Data query={workflow}>

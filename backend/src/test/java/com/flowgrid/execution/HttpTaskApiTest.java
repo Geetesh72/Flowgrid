@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.HttpExchange;
@@ -38,6 +39,7 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     private static final List<String> KEYS = new CopyOnWriteArrayList<>();
     private static final List<String> BODIES = new CopyOnWriteArrayList<>();
     private static final List<String> ORDERS = new CopyOnWriteArrayList<>();
+    private static final AtomicInteger REVIEWS = new AtomicInteger();
     private static HttpServer server;
     private static ServerSocket silent;
 
@@ -56,6 +58,10 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
             ORDERS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath() + " "
                     + new String(exchange.getRequestBody().readAllBytes()));
             reply(exchange, "{\"receipt\":{\"id\":\"r 1\",\"total\":12.5}}");
+        });
+        server.createContext("/review", exchange -> {
+            REVIEWS.incrementAndGet();
+            reply(exchange, "{\"ok\":true}");
         });
         server.createContext("/plain", exchange -> reply(exchange, "it worked"));
         server.createContext("/nul", exchange -> reply(exchange, "{\"id\":\"\\u0000\"}"));
@@ -200,6 +206,61 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
             assertThat(value(run + "/output?taskId=call").isNull()).isTrue();
             assertThat(value(run + "/input").isNull()).isTrue();
         }
+    }
+
+    private List<String> statuses(String run) {
+        return http.getForObject(run, JsonNode.class).path("tasks").findValuesAsText("status");
+    }
+
+    @Test
+    void rulesChooseABranchAndTheBranchesJoinAgain() {
+        String target = "http://127.0.0.1:" + server.getAddress().getPort() + "/review";
+        String tasks = """
+                [{"id":"payment","dependsOn":[]},
+                 {"id":"review","dependsOn":["payment"],"inputs":{"amount":{"path":"/amount"}},"when":"amount > 10000",
+                  "http":{"method":"POST","url":"%s"}},
+                 {"id":"approve","dependsOn":["payment"],"inputs":{"amount":{"path":"/amount"}},"when":"amount <= 10000"},
+                 {"id":"report","dependsOn":["review"],"inputs":{"result":{"task":"review","path":"/ok"}}},
+                 {"id":"ship","dependsOn":["review","approve"]}]
+                """.formatted(target);
+        var small = start("branch-small", tasks, "{\"input\":{\"amount\":500}}", "SUCCEEDED");
+        assertThat(statuses(small)).containsExactly("SUCCEEDED", "SKIPPED", "SUCCEEDED", "SKIPPED", "SUCCEEDED");
+        assertThat(REVIEWS).hasValue(0);
+        var snapshot = http.getForObject(small, JsonNode.class);
+        assertThat(snapshot.path("failureReason").isNull()).isTrue();
+        assertThat(snapshot.at("/tasks/1/failureReason").asText()).isEqualTo("Rule was false: amount > 10000");
+        assertThat(snapshot.at("/tasks/3/failureReason").asText()).isEqualTo("Needs output of skipped task: review");
+        var attempts = http.getForObject(small + "/attempts?taskId=review", JsonNode.class);
+        assertThat(attempts.findValuesAsText("outcome")).containsExactly("SKIPPED");
+
+        var large = start("branch-large", tasks, "{\"input\":{\"amount\":20000}}", "SUCCEEDED");
+        assertThat(statuses(large)).containsExactly("SUCCEEDED", "SUCCEEDED", "SKIPPED", "SUCCEEDED", "SUCCEEDED");
+        assertThat(REVIEWS).hasValue(1);
+    }
+
+    @Test
+    void runCanEndWithASkipAndAnUnusableValueFailsWithoutRetry() {
+        String tasks = """
+                [{"id":"only","dependsOn":[],"inputs":{"amount":{"path":"/amount"}},"when":"amount > 10000"},
+                 {"id":"after","dependsOn":["only"],"inputs":{"amount":{"path":"/amount"}},"when":"amount > 10000"}]
+                """;
+        assertThat(statuses(start("skip-all", tasks, "{\"input\":{\"amount\":1}}", "SUCCEEDED"))).containsExactly("SKIPPED", "SKIPPED");
+        var text = start("skip-text", tasks, "{\"input\":{\"amount\":\"a lot\"}}", "FAILED");
+        var failed = http.getForObject(text, JsonNode.class).at("/tasks/0");
+        assertThat(failed.path("failureReason").asText()).isEqualTo("Rule has no answer for these inputs: amount > 10000");
+        assertThat(failed.path("attemptCount").asInt()).isOne();
+        assertThat(statuses(text)).containsExactly("FAILED", "SKIPPED");
+        var missing = start("skip-missing", tasks, null, "FAILED");
+        assertThat(http.getForObject(missing, JsonNode.class).at("/tasks/0/failureReason").asText()).isEqualTo("Input amount was not found");
+    }
+
+    @Test
+    void invalidRuleIsRejectedAndValidRuleIsReturned() {
+        String task = "{\"id\":\"%s\",\"name\":\"R\",\"tasks\":[{\"id\":\"a\",\"dependsOn\":[],\"inputs\":{\"amount\":{\"path\":\"/amount\"}},\"when\":\"%s\"}]}";
+        var invalid = post(WORKFLOWS, task.formatted("rule-bad", "amuont > 1"));
+        assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(invalid.getBody().path("detail").asText()).contains("amuont");
+        assertThat(post(WORKFLOWS, task.formatted("rule-good", "amount > 1")).getBody().at("/tasks/0/when").asText()).isEqualTo("amount > 1");
     }
 
     @Test

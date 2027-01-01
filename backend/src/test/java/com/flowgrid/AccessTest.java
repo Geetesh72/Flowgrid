@@ -123,6 +123,9 @@ class AccessTest extends AuthenticatedApi {
         call(south, path, null, 404);
         call(south, path + "/attempts?taskId=first", null, 404);
         call(south, path + "/events", null, 404);
+        call(south, path + "/input", null, 404);
+        call(south, path + "/output?taskId=first", null, 404);
+        call(north, path + "/output?taskId=first", null, 200);
         call(south, "executions?cursor=" + run, null, 400);
         assertThat(call(south, "executions?workflowId=shared", null, 200)).isEmpty();
         call(south, "workflows", definition(id,"second"), 201);

@@ -4,7 +4,9 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.flowgrid.definition.StoredJson;
 import com.flowgrid.api.PageQuery;
 import com.flowgrid.events.AuditHistory;
 import com.flowgrid.execution.ExecutionQueries;
@@ -36,7 +38,8 @@ public class ExecutionController {
     @PostMapping("/workflows/{id}/versions/{version}/executions")
     ResponseEntity<AcceptedExecution> start(@PathVariable String id, @PathVariable int version,
                                              @RequestBody(required = false) StartRequest options) {
-        UUID executionId = executions.start(definitions.get(id, version), options == null ? null : options.policy());
+        UUID executionId = executions.start(definitions.get(id, version), options == null ? null : options.policy(),
+                options == null ? null : options.checkedInput());
         return ResponseEntity.accepted().location(URI.create("/api/v1/executions/" + executionId))
                 .body(new AcceptedExecution(executionId));
     }
@@ -62,6 +65,21 @@ public class ExecutionController {
         return executions.get(executionId);
     }
 
+    // Separate from the snapshot, which the dashboard polls, because values can be large.
+    @GetMapping("/executions/{executionId}/input")
+    Value input(@PathVariable UUID executionId) {
+        return new Value(queries.input(executionId));
+    }
+
+    @GetMapping("/executions/{executionId}/output")
+    Value output(@PathVariable UUID executionId, @RequestParam MultiValueMap<String, String> params) {
+        String task = params.getFirst("taskId");
+        if (task == null || params.size() != 1) throw new IllegalArgumentException("taskId is required");
+        return new Value(queries.output(executionId, task));
+    }
+
+    record Value(@JsonRawValue String value) {}
+
     @GetMapping("/executions/{executionId}/events")
     ResponseEntity<List<JsonNode>> events(@PathVariable UUID executionId,
                                           @RequestParam MultiValueMap<String, String> params) {
@@ -71,8 +89,16 @@ public class ExecutionController {
     }
 
     // Reject partial policies and numeric coercions before applying the domain bounds.
-    record StartRequest(JsonNode retryPolicy) {
+    record StartRequest(JsonNode retryPolicy, JsonNode input) {
+        JsonNode checkedInput() {
+            if (input != null && (!input.isObject() || !StoredJson.accepts(input))) {
+                throw new IllegalArgumentException("input must be a JSON object of at most " + StoredJson.MAX_LENGTH + " characters.");
+            }
+            return input;
+        }
+
         RetryPolicy policy() {
+            if (retryPolicy == null && input != null) return null;
             if (retryPolicy == null || !retryPolicy.isObject() || retryPolicy.size() != 5
                     || !integer("maxAttempts") || !integer("initialDelayMs") || !integer("maxDelayMs")
                     || !retryPolicy.path("multiplier").isNumber() || !retryPolicy.path("jitter").isNumber()) {

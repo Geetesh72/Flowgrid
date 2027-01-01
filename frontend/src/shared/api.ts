@@ -5,6 +5,7 @@ export type Task = {
   dependsOn: string[];
   timeoutMs?: number;
   http?: HttpCall;
+  inputs?: Record<string, { task?: string; path: string }>;
 };
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };
@@ -147,15 +148,25 @@ export const api = {
           tasks,
           expectedBaseVersion: base,
         }),
-  start: (id: string, v: number, policy?: Policy) =>
+  start: (id: string, v: number, policy?: Policy, input?: unknown) =>
     post<{ executionId: string }>(
       versionPath(id, v) + "/executions",
-      policy ? { retryPolicy: policy } : undefined,
+      policy || input !== undefined
+        ? { retryPolicy: policy, input }
+        : undefined,
     ),
   runs: (filters: Filters, cursor: string, limit?: number) =>
     page<Summary>("/executions", cursor, filters, limit),
   snapshot: async (id: string): Promise<Snapshot> =>
     (await request(runPath(id))).json(),
+  input: async (id: string): Promise<{ value: unknown }> =>
+    (await request(runPath(id) + "/input")).json(),
+  output: async (id: string, taskId: string): Promise<{ value: unknown }> =>
+    (
+      await request(
+        runPath(id) + "/output?" + new URLSearchParams({ taskId }),
+      )
+    ).json(),
   events: (id: string, cursor: string) =>
     page<Audit>(runPath(id) + "/events", cursor),
   attempts: (id: string, taskId: string, cursor: string) =>

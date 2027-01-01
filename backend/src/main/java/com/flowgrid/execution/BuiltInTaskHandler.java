@@ -1,5 +1,8 @@
 package com.flowgrid.execution;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.flowgrid.definition.Template;
 import com.flowgrid.definition.WorkflowTask;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -19,16 +22,29 @@ class BuiltInTaskHandler implements TaskHandler {
 
     @Override
     public void execute(TaskContext context, WorkflowTask task) throws Exception {
+        run(context, task);
+    }
+
+    @Override
+    public JsonNode run(TaskContext context, WorkflowTask task) throws Exception {
+        for (String name : task.inputs().keySet()) {
+            if (!context.inputs().containsKey(name)) throw new TaskFailedException("Input " + name + " was not found", false);
+        }
         if (task.http() != null) {
-            http.run(context, task.http());
-            return;
+            try {
+                return http.run(context, Template.fill(task.http(), context.inputs()));
+            } catch (Template.UnusableInputException unusable) {
+                throw new TaskFailedException(unusable.getMessage(), false);
+            }
         }
         Thread.sleep(100); // Simulated work only. Retry delays are scheduled by PostgreSQL.
         if ("payment".equals(task.id())) {
-            payments.charge(context.idempotencyKey(), 1000);
+            var receipt = payments.charge(context.idempotencyKey(), 1000);
             if (failFirstPayment && context.businessAttempt() == 1) {
                 throw new RetryableTaskException("Simulated lost payment acknowledgement");
             }
+            return JsonNodeFactory.instance.objectNode().put("receiptId", receipt.toString());
         }
+        return null;
     }
 }

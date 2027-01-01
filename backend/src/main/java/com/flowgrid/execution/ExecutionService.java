@@ -5,6 +5,7 @@ import com.flowgrid.monitoring.TraceScope;
 import java.util.UUID;
 import java.util.concurrent.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.execution.ExecutionRepository.Claim;
 import jakarta.annotation.PreDestroy;
@@ -65,14 +66,13 @@ public class ExecutionService implements AutoCloseable {
     }
 
     public UUID start(WorkflowDefinition definition) {
-        return start(definition, null);
+        return start(definition, null, null);
     }
 
-    public UUID start(WorkflowDefinition definition, RetryPolicy override) {
+    public UUID start(WorkflowDefinition definition, RetryPolicy override, JsonNode input) {
         if (closing) throw new CapacityExceededException();
         try (var span = traces.open("workflow.start")) {
-            UUID id = traces.database("admit", () -> override == null ? repository.create(definition, capacity)
-                    : repository.create(definition, capacity, override));
+            UUID id = traces.database("admit", () -> repository.create(definition, capacity, override, input));
             span.execution(id).logResult("workflow_admitted");
             return id;
         }
@@ -124,14 +124,14 @@ public class ExecutionService implements AutoCloseable {
         }, period, period, MILLISECONDS);
         try {
             String failure = null;
+            JsonNode output = null;
             boolean transientFailure = false;
             boolean timedOut = false;
             var attempt = handlers.submit(() -> {
-                handler.execute(claim.context(), claim.task());
-                return null;
+                return handler.run(claim.context(), claim.task());
             });
             try {
-                attempt.get(claim.timeoutMillis(), MILLISECONDS);
+                output = attempt.get(claim.timeoutMillis(), MILLISECONDS);
             } catch (TimeoutException expired) {
                 timedOut = true;
             } catch (ExecutionException error) {
@@ -147,9 +147,11 @@ public class ExecutionService implements AutoCloseable {
             }
             if (stopping) return;
             String reason = failure;
+            JsonNode result = output;
             boolean owned = timedOut ? traces.database("timeout", () -> repository.timeout(claim))
                     : transientFailure ? traces.database("retry", () -> reason == null ? repository.retry(claim) : repository.retry(claim, reason))
-                    : traces.database("complete", () -> repository.complete(claim, reason));
+                    : traces.database("complete", () -> reason == null
+                            ? repository.succeed(claim, result) : repository.complete(claim, reason));
             span.logResult(!owned ? "stale_completion" : timedOut ? "task_timed_out" : transientFailure ? "transient_failure"
                     : failure == null ? "task_succeeded" : "task_failed");
         } finally {

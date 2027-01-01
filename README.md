@@ -20,6 +20,7 @@ flowchart LR
 - Create and version workflows using a visual editor or JSON.
 - Run independent tasks concurrently and recover interrupted work.
 - Call HTTP services from tasks, with internal addresses blocked by default.
+- Pass run input and task outputs into later requests.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
@@ -94,9 +95,30 @@ A task with `http` sends a real request. A task without it stays simulated.
 - Any 2xx status succeeds. Connection errors and statuses 408, 425, 429 and 5xx are retried. Everything else fails at once, including redirects, which are never followed.
 - Every attempt of a task sends the same `Idempotency-Key`, so the service can ignore repeats.
 - Only public addresses are reachable. The check happens on the exact address used to connect. To reach a trusted internal service, an operator lists its `host:port` in `flowgrid.http.allowed-hosts`.
-- Response bodies are ignored for now. Custom headers are not supported, and definitions are readable by every tenant member, so never put secrets in a URL or body.
+- Custom headers are not supported, and definitions are readable by every tenant member, so never put secrets in a URL or body.
 
-**Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults or supply the complete run policy below.
+### Passing data between tasks
+
+A run can start with an `input` object, and a successful HTTP task stores its JSON response as its output. The simulated payment stores `{"receiptId": "..."}`. Later tasks name what they need and use it as `{{name}}` in the URL path, the query or the body.
+
+```json
+{"id": "invoice", "dependsOn": ["payment"],
+ "inputs": {
+   "order": {"path": "/orderId"},
+   "receipt": {"task": "payment", "path": "/receiptId"}
+ },
+ "http": {"method": "POST", "url": "https://api.example.com/orders/{{order}}/invoices",
+          "body": {"receipt": "{{receipt}}"}}}
+```
+
+Start it with `{"input": {"orderId": "A-100"}}`. Read stored values from `GET /executions/{id}/input` and `GET /executions/{id}/output?taskId=payment`.
+
+- `path` is a JSON Pointer. Leave `task` out to read the run input. Otherwise it must be a task this one depends on, directly or not.
+- A body value that is only `{{name}}` keeps its type, such as a number or object. URL values are encoded and can never change the host or path structure.
+- A missing input fails the task without a retry, because the stored data will not change.
+- Input, bodies and outputs are limited to 65,536 characters each. A response that is larger or is not JSON still succeeds, but has no output.
+
+**Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults, or supply `input`, the complete run policy below, or both.
 
 ```json
 {

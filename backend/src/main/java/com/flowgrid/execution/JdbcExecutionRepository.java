@@ -9,13 +9,16 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.flowgrid.definition.HttpCall;
+import com.flowgrid.definition.TaskInput;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 import com.flowgrid.execution.WorkflowExecution.Snapshot;
@@ -58,6 +61,13 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     @Override
     @Transactional
     public UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy) {
+        return create(definition, capacity, policy, null);
+    }
+
+    @Override
+    @Transactional
+    public UUID create(WorkflowDefinition definition, int capacity, RetryPolicy override, JsonNode input) {
+        var policy = override == null ? defaults : override;
         // Serialize admissions across processes. A new READ COMMITTED statement sees the previous insert.
         jdbc.execute("SELECT pg_advisory_xact_lock(476321, 1)");
         int active = jdbc.queryForObject("""
@@ -69,10 +79,11 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO workflow_executions(tenant_id, id, workflow_id, version, retry_limit, initial_delay_ms,
-                                                multiplier, max_delay_ms, jitter)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                multiplier, max_delay_ms, jitter, input)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
                 """, owner, id, definition.id(), definition.version(), policy.maxAttempts(), policy.initialDelayMs(),
-                policy.multiplier(), policy.maxDelayMs(), policy.jitter());
+                policy.multiplier(), policy.maxDelayMs(), policy.jitter(),
+                input == null ? null : input.toString());
         jdbc.update("""
                 INSERT INTO task_executions(execution_id, task_id, position, timeout_ms)
                 SELECT ?, task->>'id', ordinal, coalesce((task->>'timeoutMs')::bigint, ?)
@@ -200,20 +211,43 @@ public class JdbcExecutionRepository implements ExecutionRepository {
                 SELECT claim_token, execution_id, task_id, attempt_count, business_attempt, claim_in_attempt, worker_id
                 FROM task_executions WHERE execution_id=? AND task_id=?
                 """, id, task);
-        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, httpCall(id, candidate.position())), worker, token, businessAttempt,
-                candidate.position(), candidate.timeout()));
+        var definition = definition(id, candidate.position());
+        return Optional.of(new Claim(id, new WorkflowTask(task, dependencies, null, definition.http(), definition.inputs()),
+                worker, token, businessAttempt, candidate.position(), candidate.timeout(), resolve(id, definition.inputs())));
     }
 
-    // Versions are immutable, so the request is read from the definition instead of copied into each run.
-    private HttpCall httpCall(UUID id, int position) {
-        String call = jdbc.queryForObject("""
-                SELECT v.tasks->(?::int - 1)->>'http' FROM workflow_executions e
+    // Versions are immutable, so these settings are read from the definition instead of copied into each run.
+    private WorkflowTask definition(UUID id, int position) {
+        return json(jdbc.queryForObject("""
+                SELECT v.tasks->(?::int - 1) FROM workflow_executions e
                 JOIN workflow_versions v USING (tenant_id, workflow_id, version) WHERE e.id=?
-                """, String.class, position, id);
+                """, String.class, position, id), WorkflowTask.class);
+    }
+
+    private Map<String, JsonNode> resolve(UUID id, Map<String, TaskInput> inputs) {
+        if (inputs.isEmpty()) return Map.of();
+        var sources = new HashMap<String, JsonNode>(); // the null key holds the input of the run
+        var found = new HashMap<String, JsonNode>();
+        inputs.forEach((name, input) -> {
+            if (!sources.containsKey(input.task())) {
+                String source = input.task() == null
+                        ? jdbc.queryForObject("SELECT input FROM workflow_executions WHERE id=?", String.class, id)
+                        : jdbc.queryForObject("SELECT output FROM task_executions WHERE execution_id=? AND task_id=?",
+                                String.class, id, input.task());
+                sources.put(input.task(), source == null ? null : json(source, JsonNode.class));
+            }
+            var source = sources.get(input.task());
+            var value = source == null ? null : source.at(input.path());
+            if (value != null && !value.isMissingNode()) found.put(name, value);
+        });
+        return found;
+    }
+
+    private <T> T json(String text, Class<T> type) {
         try {
-            return call == null ? null : json.readValue(call, HttpCall.class);
+            return json.readValue(text, type);
         } catch (JsonProcessingException error) {
-            throw new IllegalStateException("Cannot decode HTTP task", error);
+            throw new IllegalStateException("Cannot decode stored JSON", error);
         }
     }
 
@@ -235,6 +269,18 @@ public class JdbcExecutionRepository implements ExecutionRepository {
     public boolean complete(Claim claim, String failure) {
         lockExecution(claim.executionId());
         return finish(claim, failure, failure == null ? "SUCCEEDED" : "PERMANENT_FAILURE");
+    }
+
+    @Override
+    @Transactional
+    public boolean succeed(Claim claim, JsonNode output) {
+        lockExecution(claim.executionId());
+        if (!finish(claim, null, "SUCCEEDED")) return false;
+        if (output != null) {
+            jdbc.update("UPDATE task_executions SET output=?::jsonb WHERE execution_id=? AND task_id=?",
+                    output.toString(), claim.executionId(), claim.task().id());
+        }
+        return true;
     }
 
     private RetryPolicy lockExecution(UUID id) {

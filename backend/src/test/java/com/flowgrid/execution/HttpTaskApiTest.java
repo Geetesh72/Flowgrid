@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,7 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     private static final String WORKFLOWS = "/api/v1/workflows";
     private static final List<String> KEYS = new CopyOnWriteArrayList<>();
     private static final List<String> BODIES = new CopyOnWriteArrayList<>();
+    private static final List<String> ORDERS = new CopyOnWriteArrayList<>();
     private static HttpServer server;
     private static ServerSocket silent;
 
@@ -49,9 +52,26 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
             exchange.sendResponseHeaders(KEYS.size() == 1 ? 503 : 200, -1);
             exchange.close();
         });
+        server.createContext("/orders", exchange -> {
+            ORDERS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath() + " "
+                    + new String(exchange.getRequestBody().readAllBytes()));
+            reply(exchange, "{\"receipt\":{\"id\":\"r 1\",\"total\":12.5}}");
+        });
+        server.createContext("/plain", exchange -> reply(exchange, "it worked"));
+        server.createContext("/nul", exchange -> reply(exchange, "{\"id\":\"\\u0000\"}"));
+        server.createContext("/surrogate", exchange -> reply(exchange, "{\"id\":\"\\ud800\"}"));
+        server.createContext("/large", exchange -> reply(exchange, "\"" + "a".repeat(70_000) + "\""));
         server.start();
         registry.add("flowgrid.http.allowed-hosts", () -> "127.0.0.1:" + server.getAddress().getPort()
                 + ", 127.0.0.1:" + silent.getLocalPort());
+    }
+
+    private static void reply(HttpExchange exchange, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (exchange) {
+            exchange.getResponseBody().write(bytes);
+        }
     }
 
     @AfterAll
@@ -123,6 +143,72 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
                 """, "FAILED");
         assertThat(attempts.findValuesAsText("outcome")).containsExactly("PERMANENT_FAILURE");
         assertThat(attempts.at("/0/failureReason").asText()).isEqualTo("Address not allowed");
+    }
+
+    private String start(String id, String tasks, String options, String status) {
+        var created = post(WORKFLOWS, "{\"id\":\"" + id + "\",\"name\":\"Data\",\"tasks\":" + tasks + "}");
+        assertThat(created.getStatusCode()).as(String.valueOf(created.getBody())).isEqualTo(HttpStatus.CREATED);
+        var run = post(WORKFLOWS + "/" + id + "/versions/1/executions", options).getHeaders().getLocation().toString();
+        await().atMost(8, SECONDS).until(() -> http.getForObject(run, JsonNode.class).path("status").asText().equals(status));
+        return run;
+    }
+
+    private JsonNode value(String path) {
+        var response = http.getForEntity(path, JsonNode.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        return response.getBody().path("value");
+    }
+
+    @Test
+    void runInputAndTaskOutputFlowIntoLaterRequests() {
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        var run = start("flow", """
+                [{"id":"payment","dependsOn":[]},
+                 {"id":"create","dependsOn":["payment"],"inputs":{"amount":{"path":"/order/amount"},
+                    "payment":{"task":"payment","path":"/receiptId"}},
+                  "http":{"method":"POST","url":"%1$s/orders","body":{"amount":"{{amount}}","payment":"{{payment}}"}}},
+                 {"id":"wait","dependsOn":["create"]},
+                 {"id":"fetch","dependsOn":["wait"],"inputs":{"order":{"path":"/order/id"},
+                    "receipt":{"task":"create","path":"/receipt/id"}},
+                  "http":{"method":"GET","url":"%1$s/orders/{{order}}/{{receipt}}"}}]
+                """.formatted(base), "{\"input\":{\"order\":{\"id\":\"a/../b\",\"amount\":1000}}}", "SUCCEEDED");
+        String payment = value(run + "/output?taskId=payment").path("receiptId").asText();
+        assertThat(payment).isNotBlank();
+        assertThat(ORDERS).hasSize(2);
+        assertThat(ORDERS.get(0)).startsWith("POST /orders ").contains("\"amount\":1000").contains("\"payment\":\"" + payment + "\"");
+        assertThat(ORDERS.get(1)).isEqualTo("GET /orders/a%2F..%2Fb/r%201 ");
+        assertThat(value(run + "/output?taskId=create").at("/receipt/total").asDouble()).isEqualTo(12.5);
+        assertThat(value(run + "/output?taskId=wait").isNull()).isTrue();
+        assertThat(value(run + "/input").at("/order/amount").asInt()).isEqualTo(1000);
+        for (var path : List.of("/output?taskId=unknown", "/output")) {
+            assertThat(http.getForEntity(run + path, JsonNode.class).getStatusCode().is4xxClientError()).isTrue();
+        }
+    }
+
+    @Test
+    void unusableResponsesSucceedWithoutAnOutputAndTheirReadersFail() {
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        for (var path : List.of("plain", "nul", "surrogate", "large")) {
+            var run = start("out-" + path, """
+                    [{"id":"call","dependsOn":[],"http":{"method":"GET","url":"%s/%s"}},
+                     {"id":"reader","dependsOn":["call"],"inputs":{"id":{"task":"call","path":"/id"}}}]
+                    """.formatted(base, path), null, "FAILED");
+            var tasks = http.getForObject(run, JsonNode.class).path("tasks");
+            assertThat(tasks.at("/0/status").asText()).as(path).isEqualTo("SUCCEEDED");
+            assertThat(tasks.at("/0/attemptCount").asInt()).isOne();
+            assertThat(tasks.at("/1/failureReason").asText()).isEqualTo("Input id was not found");
+            assertThat(value(run + "/output?taskId=call").isNull()).isTrue();
+            assertThat(value(run + "/input").isNull()).isTrue();
+        }
+    }
+
+    @Test
+    void runInputMustBeAStorableObject() {
+        post(WORKFLOWS, "{\"id\":\"checked\",\"name\":\"Data\",\"tasks\":[{\"id\":\"one\",\"dependsOn\":[]}]}");
+        for (var invalid : List.of("[]", "1", "null", "{\"a\":\"\\u0000\"}", "{\"a\":\"" + "a".repeat(65_536) + "\"}")) {
+            assertThat(post(WORKFLOWS + "/checked/versions/1/executions", "{\"input\":" + invalid + "}").getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.flowgrid.execution;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.flowgrid.definition.WorkflowTask;
 
 /**
@@ -10,4 +11,10 @@ import com.flowgrid.definition.WorkflowTask;
 @FunctionalInterface
 public interface TaskHandler {
     void execute(TaskContext context, WorkflowTask task) throws Exception;
+
+    /** What the engine calls. Override it to give later tasks an output, or return null for none. */
+    default JsonNode run(TaskContext context, WorkflowTask task) throws Exception {
+        execute(context, task);
+        return null;
+    }
 }

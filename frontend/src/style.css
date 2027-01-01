@@ -299,6 +299,7 @@ header button {
 .FAILED,
 .PERMANENT_FAILURE,
 .RETRIES_EXHAUSTED,
+.TIMED_OUT,
 .RECOVERY_EXHAUSTED {
   --tone: var(--bad);
 }

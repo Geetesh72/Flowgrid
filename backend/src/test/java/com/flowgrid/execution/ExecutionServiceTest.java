@@ -219,7 +219,7 @@ class ExecutionServiceTest extends PostgresExecutionFixture {
     @Test
     void illegalTransitionsCannotReopenOrCompleteTasksTwice() {
         var id = executions.create(definition(task("a"), task("b", "a")), 4);
-        var pending = new ExecutionRepository.Claim(id, task("b", "a"), "worker", UUID.randomUUID(), 1, 1);
+        var pending = new ExecutionRepository.Claim(id, task("b", "a"), "worker", UUID.randomUUID(), 1, 1, 1000);
         assertThat(executions.complete(pending, null)).isFalse();
         var first = executions.claim("worker", 10000, 3).orElseThrow();
         assertThat(executions.complete(first, null)).isTrue();

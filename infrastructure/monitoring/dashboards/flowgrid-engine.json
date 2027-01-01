@@ -299,7 +299,7 @@
     },
     {
       "id": 6,
-      "title": "Retries and expired leases",
+      "title": "Retries, timeouts and expired leases",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -311,7 +311,7 @@
             "type": "prometheus",
             "uid": "flowgrid-prom"
           },
-          "expr": "sum by (change) (rate(flowgrid_transitions_total{job=\"flowgrid\",change=~\"RETRY_SCHEDULED|LEASE_RECOVERED|RECOVERY_EXHAUSTED\"}[$__rate_interval]))",
+          "expr": "sum by (change) (rate(flowgrid_transitions_total{job=\"flowgrid\",change=~\"RETRY_SCHEDULED|TASK_TIMED_OUT|LEASE_RECOVERED|RECOVERY_EXHAUSTED\"}[$__rate_interval]))",
           "legendFormat": "{{change}}",
           "refId": "A"
         }

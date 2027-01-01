@@ -30,6 +30,7 @@ public class ExecutionService implements AutoCloseable {
     private final long leaseMillis;
     private final int maxClaimsPerAttempt;
     private final ThreadPoolExecutor pool;
+    private final ExecutorService handlers;
     private final ScheduledThreadPoolExecutor heartbeats;
     private volatile boolean closing;
     private volatile boolean stopping;
@@ -54,6 +55,10 @@ public class ExecutionService implements AutoCloseable {
         heartbeats = new ScheduledThreadPoolExecutor(workers,
                 Thread.ofPlatform().name("flowgrid-lease-", 1).factory());
         heartbeats.setRemoveOnCancelPolicy(true);
+        // Attempts run apart from the workers, so one that ignores interruption cannot hold a worker.
+        // Daemon threads keep such an attempt from blocking shutdown too.
+        handlers = Executors.newCachedThreadPool(
+                Thread.ofPlatform().daemon().name("flowgrid-handler-", 1).factory());
         pool = new ThreadPoolExecutor(workers, workers, 0, MILLISECONDS,
                 new SynchronousQueue<>(), Thread.ofPlatform().name("flowgrid-worker-", 1).factory());
         for (int i = 0; i < workers; i++) pool.execute(this::work);
@@ -120,24 +125,29 @@ public class ExecutionService implements AutoCloseable {
         try {
             String failure = null;
             boolean transientFailure = false;
-            try {
+            boolean timedOut = false;
+            var attempt = handlers.submit(() -> {
                 handler.execute(claim.context(), claim.task());
-            } catch (RetryableTaskException retryable) {
-                transientFailure = true;
+                return null;
+            });
+            try {
+                attempt.get(claim.timeoutMillis(), MILLISECONDS);
+            } catch (TimeoutException expired) {
+                timedOut = true;
+            } catch (ExecutionException error) {
+                if (error.getCause() instanceof RetryableTaskException) transientFailure = true;
+                else failure = error.getCause() instanceof InterruptedException ? "Handler interrupted" : "Handler failed";
             } catch (InterruptedException interrupted) {
-                if (stopping) return; // Leave the interrupted claim for lease recovery.
-                failure = "Handler interrupted";
-            } catch (Exception | AssertionError error) {
-                failure = "Handler failed";
+                return; // Only shutdown interrupts a worker. Leave the claim for lease recovery.
             } finally {
-                Thread.interrupted();
+                attempt.cancel(true);
             }
             if (stopping) return;
             String reason = failure;
-            boolean owned = transientFailure
-                    ? traces.database("retry", () -> repository.retry(claim))
+            boolean owned = timedOut ? traces.database("timeout", () -> repository.timeout(claim))
+                    : transientFailure ? traces.database("retry", () -> repository.retry(claim))
                     : traces.database("complete", () -> repository.complete(claim, reason));
-            span.logResult(!owned ? "stale_completion" : transientFailure ? "transient_failure"
+            span.logResult(!owned ? "stale_completion" : timedOut ? "task_timed_out" : transientFailure ? "transient_failure"
                     : failure == null ? "task_succeeded" : "task_failed");
         } finally {
             renewal.cancel(false);
@@ -160,6 +170,7 @@ public class ExecutionService implements AutoCloseable {
             pool.shutdownNow();
             Thread.currentThread().interrupt();
         } finally {
+            handlers.shutdownNow();
             heartbeats.shutdownNow();
         }
     }

@@ -19,6 +19,7 @@ flowchart LR
 
 - Create and version workflows using a visual editor or JSON.
 - Run independent tasks concurrently and recover interrupted work.
+- Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
 - Manage access with tenant isolation and role-based permissions.
 - Inspect metrics and traces using local dashboards.
@@ -73,12 +74,14 @@ The following request bodies use the authenticated demo API at `http://127.0.0.1
   "name": "Order pipeline",
   "tasks": [
     {"id": "validate", "dependsOn": []},
-    {"id": "payment", "dependsOn": ["validate"]},
+    {"id": "payment", "dependsOn": ["validate"], "timeoutMs": 5000},
     {"id": "invoice", "dependsOn": ["payment"]},
     {"id": "notification", "dependsOn": ["payment"]}
   ]
 }
 ```
+
+`timeoutMs` is optional and limits each attempt, from 1 ms to 24 hours. Without it, the engine default of 30 seconds applies (`flowgrid.execution.task-timeout-ms`). A run keeps the limits it started with. A timed out attempt is interrupted, recorded as `TIMED_OUT` and retried under the run policy. The simulated handler takes 100 ms, so a `timeoutMs` of 20 shows a timeout on every attempt.
 
 **Start** with `POST /workflows/order-demo/versions/1/executions`. Omit the body to use defaults or supply the complete run policy below.
 
@@ -102,7 +105,7 @@ In a local [k6 test series](performance/workflows.js), all 1,637 accepted four-t
 
 ## Limits and troubleshooting
 
-FlowGrid is a local engineering project. It runs simulated tasks, uses single-node infrastructure and assumes a trusted Docker host. At-least-once execution requires provider-specific deduplication or reconciliation. The demo is unsuitable for public exposure or real payments.
+FlowGrid is a local engineering project. It runs simulated tasks, uses single-node infrastructure and assumes a trusted Docker host. At-least-once execution requires provider-specific deduplication or reconciliation. A timeout cannot undo work the task already caused, and a handler that ignores interruption may still be running when its retry starts. The demo is unsuitable for public exposure or real payments.
 
 | Symptom | First check |
 |---|---|

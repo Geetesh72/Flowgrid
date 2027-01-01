@@ -1,5 +1,7 @@
 import type { Draft, Task } from "../shared/api";
 
+const MAX_TIMEOUT_MS = 86_400_000;
+
 export function depths(tasks: Task[]) {
   const levels = new Map<string, number>();
   const remaining = new Map<string, number>();
@@ -29,8 +31,17 @@ export function graphError(tasks: Task[]) {
   if (!tasks.length) return "Add at least one task.";
   const ids = new Set(tasks.map((task) => task.id));
   if (ids.size !== tasks.length) return "Task IDs must be unique.";
-  for (const { id, dependsOn } of tasks) {
+  for (const { id, dependsOn, timeoutMs } of tasks) {
     if (!id.trim()) return "Enter a task ID.";
+    if (
+      timeoutMs !== undefined &&
+      (!Number.isInteger(timeoutMs) ||
+        timeoutMs < 1 ||
+        timeoutMs > MAX_TIMEOUT_MS)
+    )
+      return (
+        "Timeout for " + id + " must be 1 to " + MAX_TIMEOUT_MS + " whole ms."
+      );
     if (dependsOn.includes(id)) return "A task cannot depend on itself.";
     if (dependsOn.some((d) => !ids.has(d)))
       return "Unknown dependency for " + id + ".";
@@ -56,11 +67,14 @@ export function parseTasks(json: string): Task[] {
         typeof t.id === "string" &&
         Array.isArray(t.dependsOn) &&
         t.dependsOn.every((d: unknown) => typeof d === "string") &&
-        Object.keys(t).length === 2,
+        (t.timeoutMs === undefined || typeof t.timeoutMs === "number") &&
+        Object.keys(t).every((key) =>
+          ["id", "dependsOn", "timeoutMs"].includes(key),
+        ),
     )
   )
     throw new Error(
-      "Expected an array of tasks with only id and dependsOn fields.",
+      "Expected an array of tasks with only id, dependsOn and optional timeoutMs fields.",
     );
   const error = graphError(tasks);
   if (error) throw new Error(error);

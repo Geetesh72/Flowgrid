@@ -56,6 +56,7 @@ const snapshot: Snapshot = {
       attemptCount: 1,
       businessAttempt: 1,
       nextAttemptAt: null,
+      timeoutMs: 30000,
     },
   ],
 };
@@ -101,6 +102,13 @@ it("validates dependency order and drops edges on removal", () => {
     ]),
   ).toMatch(/Cycle/);
   expect(() => parseTasks('[{"id":"a","dependsOn":[],"retry":4}]')).toThrow();
+  const limited = [{ id: "a", dependsOn: [], timeoutMs: 500 }];
+  expect(parseTasks(JSON.stringify(limited))).toEqual(limited);
+  for (const timeoutMs of [0, 1.5, 86_400_001])
+    expect(graphError([{ ...task, timeoutMs }])).toMatch(/Timeout/);
+  expect(() =>
+    parseTasks('[{"id":"a","dependsOn":[],"timeoutMs":"500"}]'),
+  ).toThrow();
 });
 it("builds a registration with a dependency and checks empty workflows", async () => {
   const save = vi.spyOn(api, "save").mockResolvedValue(workflow);
@@ -114,13 +122,14 @@ it("builds a registration with a dependency and checks empty workflows", async (
     await user.click(screen.getByText("Add task"));
   }
   await user.click(screen.getByRole("checkbox", { name: "source" }));
+  await user.type(screen.getByLabelText("Timeout (ms)"), "1500");
   await user.click(screen.getByText("Register workflow"));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(
       {
         id: "orders",
         name: "Orders",
-        tasks: [task, { id: "end", dependsOn: ["source"] }],
+        tasks: [task, { id: "end", dependsOn: ["source"], timeoutMs: 1500 }],
       },
       undefined,
     ),

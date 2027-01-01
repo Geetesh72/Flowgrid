@@ -42,6 +42,7 @@ class DashboardApiTest extends com.flowgrid.AuthenticatedApi {
                 if (task.id().equals("retry") && context.businessAttempt() == 1) {
                     throw new com.flowgrid.execution.RetryableTaskException("temporary");
                 }
+                if (task.id().equals("hang")) new CountDownLatch(1).await();
                 if (task.id().equals("hold")) {
                     entered.countDown();
                     if (!release.await(12, SECONDS)) throw new TimeoutException();
@@ -299,5 +300,32 @@ class DashboardApiTest extends com.flowgrid.AuthenticatedApi {
         problem(http.getForEntity(path + "/attempts", JsonNode.class), HttpStatus.BAD_REQUEST);
         problem(http.getForEntity(RUNS + "/" + UUID.randomUUID() + "/attempts?taskId=a",
                 JsonNode.class), HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void taskTimeoutIsValidatedStoredAndEnforced() {
+        String body = """
+                {"id":"limits","name":"Limits","tasks":[
+                  {"id":"hang","dependsOn":[],"timeoutMs":100},{"id":"after","dependsOn":["hang"]}]}
+                """;
+        for (var invalid : List.of("0", "-1", "1.5", "\"100\"", "true", "86400001")) {
+            problem(post(WORKFLOWS, body.replace(":100}", ":" + invalid + "}")), HttpStatus.BAD_REQUEST);
+        }
+        var created = post(WORKFLOWS, body);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        var tasks = created.getBody().path("tasks");
+        assertThat(tasks.at("/0/timeoutMs").asLong()).isEqualTo(100);
+        assertThat(tasks.get(1).has("timeoutMs")).isFalse();
+
+        var run = post(WORKFLOWS + "/limits/versions/1/executions", """
+                {"retryPolicy":{"maxAttempts":2,"initialDelayMs":10,"maxDelayMs":20,"multiplier":1,"jitter":0}}
+                """).getHeaders().getLocation().toString();
+        await().atMost(5, SECONDS).until(() -> get(run).getBody().path("status").asText().equals("FAILED"));
+        var snapshot = get(run).getBody().path("tasks");
+        assertThat(snapshot.at("/0/failureReason").asText()).contains("Timed out after 100 ms");
+        assertThat(snapshot.at("/1/status").asText()).isEqualTo("SKIPPED");
+        assertThat(snapshot.at("/1/timeoutMs").asLong()).isEqualTo(30000);
+        assertThat(get(run + "/attempts?taskId=hang").getBody().findValuesAsText("outcome"))
+                .containsExactly("TIMED_OUT", "TIMED_OUT");
     }
 }

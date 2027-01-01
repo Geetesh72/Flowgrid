@@ -248,6 +248,23 @@ export default function Editor({ base }: { base?: Workflow }) {
                           </label>
                         ))}
                     </fieldset>
+                    <label className="mb-4">
+                      Timeout (ms)
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Engine default"
+                        value={current.timeoutMs ?? ""}
+                        onChange={(e) => {
+                          // An undefined limit is left out of the saved JSON.
+                          const timeoutMs = e.target.value
+                            ? Number(e.target.value)
+                            : undefined;
+                          const next = { ...current, timeoutMs };
+                          update(tasks.map((t) => (t === current ? next : t)));
+                        }}
+                      />
+                    </label>
                     <button
                       type="button"
                       className="danger"

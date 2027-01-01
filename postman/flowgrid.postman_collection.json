@@ -917,7 +917,164 @@
       ]
     },
     {
-      "name": "4. Safety checks",
+      "name": "4. Cancel a run",
+      "item": [
+        {
+          "name": "Create a workflow to cancel",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"workflowId\", \"cancel-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{workflowId}}\",\n  \"name\": \"Cancel example\",\n  \"tasks\": [\n    {\n      \"id\": \"payment\",\n      \"dependsOn\": [],\n      \"undo\": {}\n    },\n    {\n      \"id\": \"pack\",\n      \"dependsOn\": [\n        \"payment\"\n      ]\n    },\n    {\n      \"id\": \"ship\",\n      \"dependsOn\": [\n        \"pack\"\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Start a run to cancel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"executionId\", pm.response.json().executionId);",
+                  "pm.collectionVariables.set(\"polls\", 0);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/workflows/{{workflowId}}/versions/1/executions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "workflows",
+                "{{workflowId}}",
+                "versions",
+                "1",
+                "executions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel it",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}",
+                "cancel"
+              ]
+            },
+            "description": "By hand, send this soon after the start. A run that has already finished returns 409."
+          },
+          "response": []
+        },
+        {
+          "name": "Wait for the cancellation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const run = pm.response.code === 200 ? pm.response.json() : {};",
+                  "const polls = Number(pm.collectionVariables.get(\"polls\") || 0);",
+                  "if ([\"QUEUED\", \"RUNNING\"].includes(run.status) && polls < 40) {",
+                  "  pm.collectionVariables.set(\"polls\", polls + 1);",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "  setTimeout(() => {}, 500);",
+                  "} else {",
+                  "  pm.collectionVariables.set(\"polls\", 0);",
+                  "  pm.test(\"run was cancelled before shipping\", () => {",
+                  "    pm.expect(run.status).to.eql(\"CANCELLED\");",
+                  "    pm.expect(run.tasks[2].status).to.eql(\"SKIPPED\");",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/executions/{{executionId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "executions",
+                "{{executionId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Safety checks",
       "item": [
         {
           "name": "Reject a call without a token",

@@ -28,6 +28,11 @@ interface ExecutionRepository {
      */
     ExecutionService.Admission admit(WorkflowDefinition definition, int capacity, RetryPolicy policy, JsonNode input, StartKey key);
     Optional<WorkflowExecution.Snapshot> snapshot(UUID id);
+    /**
+     * Stops new work in a run. Attempts that are already running may finish, so their result is known and can be undone.
+     * Cancelling again changes nothing.
+     */
+    void cancel(UUID id);
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);
     boolean retry(Claim claim);

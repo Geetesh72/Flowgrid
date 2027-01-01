@@ -267,6 +267,32 @@ it("polls active snapshots and stops on success even with empty audit history", 
   await new Promise((r) => setTimeout(r, 900));
   expect(get).toHaveBeenCalledTimes(2);
 });
+it("cancels an active run after confirmation", async () => {
+  vi.spyOn(api, "snapshot").mockResolvedValue(snapshot);
+  vi.spyOn(api, "workflow").mockResolvedValue(workflow);
+  vi.spyOn(api, "attempts").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "events").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "input").mockResolvedValue({ value: null });
+  const cancel = vi.spyOn(api, "cancel").mockResolvedValue({
+    ...snapshot,
+    status: "CANCELLED",
+    failureReason: "Cancelled",
+  });
+  const ask = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  vi.stubGlobal("confirm", ask);
+  const user = mount(
+    <Routes>
+      <Route path="/executions/:executionId" element={<Detail />} />
+    </Routes>,
+    "/executions/run",
+  );
+  await user.click(await screen.findByText("Cancel run"));
+  expect(cancel).not.toHaveBeenCalled();
+  await user.click(screen.getByText("Cancel run"));
+  expect(await screen.findByText("cancelled")).toBeTruthy();
+  expect(cancel).toHaveBeenCalledWith("run");
+  expect(screen.queryByText("Cancel run")).toBeNull();
+});
 it("starts a run with input and shows the input and task output", async () => {
   vi.spyOn(api, "workflow").mockResolvedValue(workflow);
   vi.spyOn(api, "history").mockResolvedValue({ rows: [], next: null });

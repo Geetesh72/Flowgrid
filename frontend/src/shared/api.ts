@@ -13,10 +13,16 @@ export type Task = {
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };
 export type Version = Omit<Workflow, "tasks"> & { taskCount: number };
-export const statuses = ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED"] as const;
+export const statuses = [
+  "QUEUED",
+  "RUNNING",
+  "SUCCEEDED",
+  "FAILED",
+  "CANCELLED",
+] as const;
 export type Status = (typeof statuses)[number];
 export type TaskStatus =
-  Exclude<Status, "QUEUED"> | "PENDING" | "SKIPPED" | "RETRY_WAIT";
+  Exclude<Status, "QUEUED" | "CANCELLED"> | "PENDING" | "SKIPPED" | "RETRY_WAIT";
 type Timing = {
   startedAt: string | null;
   finishedAt: string | null;
@@ -175,6 +181,7 @@ export const api = {
     page<Summary>("/executions", cursor, filters, limit),
   snapshot: async (id: string): Promise<Snapshot> =>
     (await request(runPath(id))).json(),
+  cancel: (id: string) => post<Snapshot>(runPath(id) + "/cancel"),
   input: async (id: string): Promise<{ value: unknown }> =>
     (await request(runPath(id) + "/input")).json(),
   output: async (id: string, taskId: string): Promise<{ value: unknown }> =>

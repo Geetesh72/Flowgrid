@@ -293,6 +293,28 @@ class HttpTaskApiTest extends com.flowgrid.AuthenticatedApi {
     }
 
     @Test
+    void runIsCancelledThroughTheApiAndItsPaymentRefunded() {
+        post(WORKFLOWS, """
+                {"id":"cancel","name":"Cancel","tasks":[{"id":"payment","dependsOn":[],"undo":{}},
+                 {"id":"wait","dependsOn":["payment"],"timeoutMs":1500,"http":{"method":"GET","url":"http://127.0.0.1:%d/"}},
+                 {"id":"never","dependsOn":["wait"]}]}
+                """.formatted(silent.getLocalPort()));
+        var run = post(WORKFLOWS + "/cancel/versions/1/executions", null).getHeaders().getLocation().toString();
+        await().atMost(5, SECONDS).until(() -> statuses(run).get(1).equals("RUNNING"));
+        var response = post(run + "/cancel", null);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(response.getBody().path("status").asText()).isEqualTo("RUNNING");
+        await().atMost(6, SECONDS).until(() -> http.getForObject(run, JsonNode.class).path("status").asText().equals("CANCELLED"));
+        assertThat(statuses(run)).containsExactly("SUCCEEDED", "FAILED", "SKIPPED", "SUCCEEDED");
+        assertThat(value(run + "/output?taskId=undo:payment").has("refundedReceiptId")).isTrue();
+        assertThat(post(run + "/cancel", null).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(http.getForObject("/api/v1/executions?status=CANCELLED", JsonNode.class).findValuesAsText("workflowId")).contains("cancel");
+
+        var finished = start("finished", "[{\"id\":\"one\",\"dependsOn\":[]}]", null, "SUCCEEDED");
+        assertThat(post(finished + "/cancel", null).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
     void repeatedStartReturnsTheFirstRun() {
         post(WORKFLOWS, "{\"id\":\"keyed\",\"name\":\"Data\",\"tasks\":[{\"id\":\"one\",\"dependsOn\":[]}]}");
         var first = startKeyed("order-1", "{\"input\":{\"a\":1,\"b\":2}}");

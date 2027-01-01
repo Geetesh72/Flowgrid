@@ -106,10 +106,12 @@ export function Workflows() {
 
 function Launch({ workflow: w }: { workflow: Workflow }) {
   const [custom, set] = useState(false);
+  const [inputError, setInputError] = useState("");
   const navigate = useNavigate(),
     client = useQueryClient();
   const start = useMutation({
-    mutationFn: (policy?: Policy) => api.start(w.id, w.version, policy),
+    mutationFn: ({ policy, input }: { policy?: Policy; input?: unknown }) =>
+      api.start(w.id, w.version, policy, input),
     onSuccess: (r) => {
       client.invalidateQueries({ queryKey: ["runs"] });
       navigate(runPath(r.executionId));
@@ -122,8 +124,18 @@ function Launch({ workflow: w }: { workflow: Workflow }) {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
           const num = (name: string) => Number(data.get(name));
-          start.mutate(
-            custom
+          const text = String(data.get("input")).trim();
+          let input: unknown;
+          try {
+            if (text) input = JSON.parse(text);
+          } catch {
+            setInputError("Run input is not valid JSON.");
+            return;
+          }
+          setInputError("");
+          start.mutate({
+            input,
+            policy: custom
               ? {
                   maxAttempts: num("maxAttempts"),
                   initialDelayMs: num("initialDelayMs"),
@@ -132,7 +144,7 @@ function Launch({ workflow: w }: { workflow: Workflow }) {
                   jitter: num("jitter"),
                 }
               : undefined,
-          );
+          });
         }}
       >
         <h2>Run version {w.version}</h2>
@@ -205,6 +217,20 @@ function Launch({ workflow: w }: { workflow: Workflow }) {
           </div>
         ) : (
           <p className="hint">Server defaults apply to all tasks.</p>
+        )}
+        <label className="mt-3">
+          Run input (JSON, optional)
+          <textarea
+            name="input"
+            rows={4}
+            spellCheck={false}
+            placeholder={'{"orderId": "A-100"}'}
+          />
+        </label>
+        {inputError && (
+          <div role="alert" className="notice">
+            {inputError}
+          </div>
         )}
         {start.error && <Failure error={start.error} />}
         <button className="primary mt-3" disabled={start.isPending}>

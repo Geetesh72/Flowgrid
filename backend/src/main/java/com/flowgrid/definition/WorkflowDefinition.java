@@ -2,8 +2,11 @@ package com.flowgrid.definition;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 public record WorkflowDefinition(Content content, int version, Instant createdAt) {
     /** Validated before the repository locks the identity to allocate a version. */
@@ -22,6 +25,40 @@ public record WorkflowDefinition(Content content, int version, Instant createdAt
                             + WorkflowTask.MAX_TIMEOUT_MS + " for task: " + task.id());
                 }
                 if (task.http() != null) task.http().validate(task.id());
+            }
+            validateInputs(tasks);
+        }
+
+        private static void validateInputs(List<WorkflowTask> tasks) {
+            var byId = tasks.stream().collect(Collectors.toMap(WorkflowTask::id, task -> task));
+            for (var task : tasks) {
+                var earlier = new HashSet<String>();
+                if (!task.inputs().isEmpty()) {
+                    var queue = new ArrayDeque<>(task.dependsOn());
+                    while (!queue.isEmpty()) {
+                        String id = queue.remove();
+                        if (earlier.add(id)) queue.addAll(byId.get(id).dependsOn());
+                    }
+                }
+                task.inputs().forEach((name, input) -> {
+                    if (!name.matches(Template.NAME)) {
+                        throw new IllegalArgumentException("Input names need a letter, then letters, digits or underscores, in task: " + task.id());
+                    }
+                    if (input == null || !input.validPath()) {
+                        throw new IllegalArgumentException("Input " + name + " needs a path that is empty or starts with / in task: " + task.id());
+                    }
+                    // Only a task that must already have succeeded is sure to have an output.
+                    if (input.task() != null && !earlier.contains(input.task())) {
+                        throw new IllegalArgumentException("Input " + name + " must come from a task that " + task.id() + " depends on");
+                    }
+                });
+                if (task.http() != null) {
+                    for (String name : Template.names(task.http())) {
+                        if (!task.inputs().containsKey(name)) {
+                            throw new IllegalArgumentException("Undefined input {{" + name + "}} in task: " + task.id());
+                        }
+                    }
+                }
             }
         }
 

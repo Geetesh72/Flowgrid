@@ -20,7 +20,7 @@ import {
   parseTasks,
   depths,
 } from "./workflows/validation";
-import { Workflows } from "./workflows/Workflows";
+import { VersionView, Workflows } from "./workflows/Workflows";
 
 vi.mock("./auth/session", () => ({
   accessToken: async () => "test",
@@ -261,4 +261,46 @@ it("polls active snapshots and stops on success even with empty audit history", 
   expect(await screen.findByText("Waiting for audit events.")).toBeTruthy();
   await new Promise((r) => setTimeout(r, 900));
   expect(get).toHaveBeenCalledTimes(2);
+});
+it("starts a run with input and shows the input and task output", async () => {
+  vi.spyOn(api, "workflow").mockResolvedValue(workflow);
+  vi.spyOn(api, "history").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "snapshot").mockResolvedValue({
+    ...snapshot,
+    status: "SUCCEEDED",
+    tasks: [{ ...snapshot.tasks[0], status: "SUCCEEDED" }],
+  });
+  vi.spyOn(api, "attempts").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "events").mockResolvedValue({ rows: [], next: null });
+  vi.spyOn(api, "input").mockResolvedValue({ value: { orderId: "A-100" } });
+  const output = vi
+    .spyOn(api, "output")
+    .mockResolvedValue({ value: { receiptId: "r-1" } });
+  const start = vi
+    .spyOn(api, "start")
+    .mockResolvedValue({ executionId: "run" });
+  const user = mount(
+    <Routes>
+      <Route path="/workflows/:id/versions/:version" element={<VersionView />} />
+      <Route path="/executions/:executionId" element={<Detail />} />
+    </Routes>,
+    "/workflows/orders/versions/2",
+  );
+  await user.click(await screen.findByText("Run workflow"));
+  const input = screen.getByLabelText("Run input (JSON, optional)");
+  await user.click(input);
+  await user.paste("{broken");
+  await user.click(screen.getByText("Start execution"));
+  expect(screen.getByRole("alert").textContent).toMatch(/not valid JSON/);
+  expect(start).not.toHaveBeenCalled();
+  await user.clear(input);
+  await user.click(input);
+  await user.paste('{"orderId":"A-100"}');
+  await user.click(screen.getByText("Start execution"));
+  expect(await screen.findByText(/"A-100"/)).toBeTruthy();
+  expect(await screen.findByText(/"r-1"/)).toBeTruthy();
+  expect(start).toHaveBeenCalledWith("orders", 2, undefined, {
+    orderId: "A-100",
+  });
+  expect(output).toHaveBeenCalledWith("run", "source");
 });

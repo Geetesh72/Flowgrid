@@ -313,7 +313,8 @@ export default function Editor({ base }: { base?: Workflow }) {
                           />
                         </label>
                         <p className="hint mt-2">
-                          Use Edit JSON to add a body. Do not include secrets.
+                          Use Edit JSON to add a body or inputs. Do not include
+                          secrets.
                         </p>
                       </div>
                     )}

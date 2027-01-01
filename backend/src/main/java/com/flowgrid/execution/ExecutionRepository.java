@@ -1,20 +1,29 @@
 package com.flowgrid.execution;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.flowgrid.definition.WorkflowDefinition;
 import com.flowgrid.definition.WorkflowTask;
 
 interface ExecutionRepository {
     record Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position,
-                 long timeoutMillis) {
+                 long timeoutMillis, Map<String, JsonNode> inputs) {
+        Claim(UUID executionId, WorkflowTask task, String worker, UUID token, int businessAttempt, int position,
+              long timeoutMillis) {
+            this(executionId, task, worker, token, businessAttempt, position, timeoutMillis, Map.of());
+        }
+
         TaskContext context() {
-            return new TaskContext(executionId, task.id(), businessAttempt);
+            return new TaskContext(executionId, task.id(), businessAttempt, inputs);
         }
     }
 
     UUID create(WorkflowDefinition definition, int capacity);
     UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy);
+    /** A null policy means the engine default, and a null input means none. */
+    UUID create(WorkflowDefinition definition, int capacity, RetryPolicy policy, JsonNode input);
     Optional<WorkflowExecution.Snapshot> snapshot(UUID id);
     Optional<Claim> claim(String worker, long leaseMillis, int maxClaimsPerAttempt);
     boolean renew(Claim claim, long leaseMillis);
@@ -22,4 +31,5 @@ interface ExecutionRepository {
     boolean retry(Claim claim, String reason);
     boolean timeout(Claim claim);
     boolean complete(Claim claim, String failure);
+    boolean succeed(Claim claim, JsonNode output);
 }

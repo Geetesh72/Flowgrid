@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.flowgrid.definition.WorkflowDefinition;
@@ -28,6 +29,25 @@ public class ExecutionQueries {
 
     public record Attempt(int claimNumber, int businessAttempt, int claimInAttempt, Instant claimedAt,
                           Instant finishedAt, String outcome, String failureReason, Instant nextAttemptAt) {}
+
+    /** The input of the run, or null if it started without one. */
+    public String input(UUID execution) {
+        return only(jdbc.query("SELECT input FROM workflow_executions WHERE tenant_id=? AND id=?",
+                (rs, row) -> Optional.ofNullable(rs.getString(1)), tenant.id(), execution));
+    }
+
+    /** The output of a task, or null if it has none so far. */
+    public String output(UUID execution, String task) {
+        return only(jdbc.query("""
+                SELECT t.output FROM task_executions t JOIN workflow_executions e ON e.id=t.execution_id
+                WHERE e.tenant_id=? AND e.id=? AND t.task_id=?
+                """, (rs, row) -> Optional.ofNullable(rs.getString(1)), tenant.id(), execution, task));
+    }
+
+    private static String only(List<Optional<String>> rows) {
+        if (rows.isEmpty()) throw new ExecutionService.ExecutionNotFoundException();
+        return rows.getFirst().orElse(null);
+    }
 
     public List<Attempt> attempts(UUID execution, String task, int after, int limit) {
         if (!jdbc.queryForObject("SELECT EXISTS(SELECT FROM workflow_executions WHERE tenant_id=? AND id=?)",

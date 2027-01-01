@@ -83,14 +83,16 @@ export function parseTasks(json: string): Task[] {
         t.dependsOn.every((d: unknown) => typeof d === "string") &&
         (t.http === undefined ||
           (t.http !== null && typeof t.http === "object")) &&
+        (t.inputs === undefined ||
+          (t.inputs !== null && typeof t.inputs === "object")) &&
         (t.timeoutMs === undefined || typeof t.timeoutMs === "number") &&
         Object.keys(t).every((key) =>
-          ["id", "dependsOn", "timeoutMs", "http"].includes(key),
+          ["id", "dependsOn", "timeoutMs", "http", "inputs"].includes(key),
         ),
     )
   )
     throw new Error(
-      "Expected an array of tasks with only id, dependsOn and optional timeoutMs and http fields.",
+      "Expected an array of tasks with only id, dependsOn and optional timeoutMs, http and inputs fields.",
     );
   const error = graphError(tasks) ?? httpError(tasks);
   if (error) throw new Error(error);

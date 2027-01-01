@@ -109,7 +109,8 @@ public class ApiSecurity {
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/workflows", "/api/v1/workflows/*/versions",
                                 "/api/v1/workflows/*/versions/*", "/api/v1/executions", "/api/v1/executions/*",
-                                "/api/v1/executions/*/events", "/api/v1/executions/*/attempts")
+                                "/api/v1/executions/*/events", "/api/v1/executions/*/attempts",
+                                "/api/v1/executions/*/input", "/api/v1/executions/*/output")
                         .hasAnyRole("ADMIN", "DEVELOPER", "OPERATOR", "VIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/workflows", "/api/v1/workflows/*/versions")
                         .hasAnyRole("ADMIN", "DEVELOPER")

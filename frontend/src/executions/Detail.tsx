@@ -72,6 +72,31 @@ function Attempts({ id, task }: { id: string; task: TaskRun }) {
     </section>
   );
 }
+function Value({
+  title,
+  load,
+  name,
+}: {
+  title: string;
+  name: string[];
+  load: () => Promise<{ value: unknown }>;
+}) {
+  const query = useQuery({ queryKey: name, queryFn: load });
+  return (
+    <section className="panel">
+      <h2>{title}</h2>
+      <Data query={query}>
+        {({ value }) =>
+          value === null ? (
+            <Empty>Nothing was stored.</Empty>
+          ) : (
+            <pre className="scroll">{JSON.stringify(value, null, 2)}</pre>
+          )
+        }
+      </Data>
+    </section>
+  );
+}
 function Events({ run }: { run: Snapshot }) {
   const pager = usePager();
   const query = useQuery({
@@ -200,6 +225,18 @@ function SnapshotView({ run }: { run: Snapshot }) {
       <div className="grid lg:grid-cols-2 gap-5 items-start">
         <Attempts key={selected} task={task} id={run.executionId} />
         <Events run={run} />
+        <Value
+          title="Run input"
+          name={["input", run.executionId]}
+          load={() => api.input(run.executionId)}
+        />
+        {task.status === "SUCCEEDED" && (
+          <Value
+            title={"Output · " + task.id}
+            name={["output", run.executionId, task.id]}
+            load={() => api.output(run.executionId, task.id)}
+          />
+        )}
       </div>
     </>
   );

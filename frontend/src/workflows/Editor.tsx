@@ -10,7 +10,13 @@ import {
   type Task,
 } from "../shared/api";
 import { Empty, Failure, Title } from "../shared/ui";
-import { graphError, parseTasks, removeTask, validate } from "./validation";
+import {
+  graphError,
+  methods,
+  parseTasks,
+  removeTask,
+  validate,
+} from "./validation";
 import Graph from "./Graph";
 
 export default function Editor({ base }: { base?: Workflow }) {
@@ -41,6 +47,10 @@ export default function Editor({ base }: { base?: Workflow }) {
     setTasks(next);
     setError("");
     return true;
+  }
+  // Undefined settings are left out of the saved JSON.
+  function change(settings: Partial<Task>) {
+    update(tasks.map((t) => (t === current ? { ...t, ...settings } : t)));
   }
   function link(from: string, to: string, add = true) {
     if (
@@ -256,15 +266,57 @@ export default function Editor({ base }: { base?: Workflow }) {
                         placeholder="Engine default"
                         value={current.timeoutMs ?? ""}
                         onChange={(e) => {
-                          // An undefined limit is left out of the saved JSON.
-                          const timeoutMs = e.target.value
-                            ? Number(e.target.value)
-                            : undefined;
-                          const next = { ...current, timeoutMs };
-                          update(tasks.map((t) => (t === current ? next : t)));
+                          change({
+                            timeoutMs: e.target.value
+                              ? Number(e.target.value)
+                              : undefined,
+                          });
                         }}
                       />
                     </label>
+                    <label className="mb-4">
+                      Action
+                      <select
+                        value={current.http?.method ?? ""}
+                        onChange={(e) =>
+                          change({
+                            http: e.target.value
+                              ? {
+                                  url: "",
+                                  ...current.http,
+                                  method: e.target.value,
+                                }
+                              : undefined,
+                          })
+                        }
+                      >
+                        <option value="">Simulated</option>
+                        {methods.map((m) => (
+                          <option key={m} value={m}>
+                            HTTP {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {current.http && (
+                      <div className="mb-4">
+                        <label>
+                          URL
+                          <input
+                            placeholder="https://api.example.com/orders"
+                            value={current.http.url}
+                            onChange={(e) =>
+                              change({
+                                http: { ...current.http!, url: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <p className="hint mt-2">
+                          Use Edit JSON to add a body. Do not include secrets.
+                        </p>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="danger"

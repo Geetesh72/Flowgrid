@@ -1,5 +1,11 @@
 import { accessToken, rejected } from "../auth/session";
-export type Task = { id: string; dependsOn: string[]; timeoutMs?: number };
+export type HttpCall = { method: string; url: string; body?: unknown };
+export type Task = {
+  id: string;
+  dependsOn: string[];
+  timeoutMs?: number;
+  http?: HttpCall;
+};
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };
 export type Version = Omit<Workflow, "tasks"> & { taskCount: number };

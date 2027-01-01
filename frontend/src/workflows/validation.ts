@@ -1,6 +1,20 @@
 import type { Draft, Task } from "../shared/api";
 
 const MAX_TIMEOUT_MS = 86_400_000;
+export const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+// Checked when saving, not while typing. The API applies the full rules.
+function httpError(tasks: Task[]) {
+  for (const { id, http } of tasks) {
+    if (!http) continue;
+    if (!methods.includes(http.method))
+      return "Choose a method for " + id + ".";
+    if (!/^https?:\/\/[^/]/i.test(http.url ?? ""))
+      return "Enter a full http or https URL for " + id + ".";
+    if (http.body != null && ["GET", "DELETE"].includes(http.method))
+      return http.method + " cannot have a body. Edit " + id + ".";
+  }
+}
 
 export function depths(tasks: Task[]) {
   const levels = new Map<string, number>();
@@ -55,7 +69,7 @@ export function validate(draft: Draft) {
   if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(draft.id))
     return "Use letters, digits, underscores, dots or hyphens for the workflow ID. Do not start with a dot.";
   if (!draft.name.trim()) return "Enter a workflow name.";
-  return graphError(draft.tasks);
+  return graphError(draft.tasks) ?? httpError(draft.tasks);
 }
 export function parseTasks(json: string): Task[] {
   const tasks: unknown = JSON.parse(json);
@@ -67,16 +81,18 @@ export function parseTasks(json: string): Task[] {
         typeof t.id === "string" &&
         Array.isArray(t.dependsOn) &&
         t.dependsOn.every((d: unknown) => typeof d === "string") &&
+        (t.http === undefined ||
+          (t.http !== null && typeof t.http === "object")) &&
         (t.timeoutMs === undefined || typeof t.timeoutMs === "number") &&
         Object.keys(t).every((key) =>
-          ["id", "dependsOn", "timeoutMs"].includes(key),
+          ["id", "dependsOn", "timeoutMs", "http"].includes(key),
         ),
     )
   )
     throw new Error(
-      "Expected an array of tasks with only id, dependsOn and optional timeoutMs fields.",
+      "Expected an array of tasks with only id, dependsOn and optional timeoutMs and http fields.",
     );
-  const error = graphError(tasks);
+  const error = graphError(tasks) ?? httpError(tasks);
   if (error) throw new Error(error);
   return tasks;
 }

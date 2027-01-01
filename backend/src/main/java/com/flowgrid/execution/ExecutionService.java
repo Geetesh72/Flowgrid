@@ -56,9 +56,9 @@ public class ExecutionService implements AutoCloseable {
                 Thread.ofPlatform().name("flowgrid-lease-", 1).factory());
         heartbeats.setRemoveOnCancelPolicy(true);
         // Attempts run apart from the workers, so one that ignores interruption cannot hold a worker.
-        // Daemon threads keep such an attempt from blocking shutdown too.
-        handlers = Executors.newCachedThreadPool(
-                Thread.ofPlatform().daemon().name("flowgrid-handler-", 1).factory());
+        // They use virtual threads because interrupting one closes the socket it is waiting on.
+        handlers = Executors.newThreadPerTaskExecutor(
+                Thread.ofVirtual().name("flowgrid-handler-", 1).factory());
         pool = new ThreadPoolExecutor(workers, workers, 0, MILLISECONDS,
                 new SynchronousQueue<>(), Thread.ofPlatform().name("flowgrid-worker-", 1).factory());
         for (int i = 0; i < workers; i++) pool.execute(this::work);
@@ -135,7 +135,10 @@ public class ExecutionService implements AutoCloseable {
             } catch (TimeoutException expired) {
                 timedOut = true;
             } catch (ExecutionException error) {
-                if (error.getCause() instanceof RetryableTaskException) transientFailure = true;
+                if (error.getCause() instanceof TaskFailedException reported) {
+                    failure = reported.getMessage();
+                    transientFailure = reported.retryable();
+                } else if (error.getCause() instanceof RetryableTaskException) transientFailure = true;
                 else failure = error.getCause() instanceof InterruptedException ? "Handler interrupted" : "Handler failed";
             } catch (InterruptedException interrupted) {
                 return; // Only shutdown interrupts a worker. Leave the claim for lease recovery.
@@ -145,7 +148,7 @@ public class ExecutionService implements AutoCloseable {
             if (stopping) return;
             String reason = failure;
             boolean owned = timedOut ? traces.database("timeout", () -> repository.timeout(claim))
-                    : transientFailure ? traces.database("retry", () -> repository.retry(claim))
+                    : transientFailure ? traces.database("retry", () -> reason == null ? repository.retry(claim) : repository.retry(claim, reason))
                     : traces.database("complete", () -> repository.complete(claim, reason));
             span.logResult(!owned ? "stale_completion" : timedOut ? "task_timed_out" : transientFailure ? "transient_failure"
                     : failure == null ? "task_succeeded" : "task_failed");

@@ -5,7 +5,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public record WorkflowDefinition(Content content, int version, Instant createdAt) {
@@ -33,31 +35,45 @@ public record WorkflowDefinition(Content content, int version, Instant createdAt
             var byId = tasks.stream().collect(Collectors.toMap(WorkflowTask::id, task -> task));
             for (var task : tasks) {
                 var earlier = new HashSet<String>();
-                if (!task.inputs().isEmpty()) {
+                if (!task.inputs().isEmpty() || task.undo() != null) {
                     var queue = new ArrayDeque<>(task.dependsOn());
                     while (!queue.isEmpty()) {
                         String id = queue.remove();
                         if (earlier.add(id)) queue.addAll(byId.get(id).dependsOn());
                     }
                 }
-                task.inputs().forEach((name, input) -> {
-                    if (!name.matches(Template.NAME)) {
-                        throw new IllegalArgumentException("Input names need a letter, then letters, digits or underscores, in task: " + task.id());
-                    }
-                    if (input == null || !input.validPath()) {
-                        throw new IllegalArgumentException("Input " + name + " needs a path that is empty or starts with / in task: " + task.id());
-                    }
-                    // Only an earlier task has finished for certain when this one starts.
-                    if (input.task() != null && !earlier.contains(input.task())) {
-                        throw new IllegalArgumentException("Input " + name + " must come from a task that " + task.id() + " depends on");
-                    }
-                });
+                validateInputs(task.id(), task.inputs(), task.http(), earlier);
                 if (task.when() != null) Rule.validate(task.id(), task.when(), task.inputs().keySet());
-                if (task.http() != null) {
-                    for (String name : Template.names(task.http())) {
-                        if (!task.inputs().containsKey(name)) {
-                            throw new IllegalArgumentException("Undefined input {{" + name + "}} in task: " + task.id());
-                        }
+                if (task.undo() != null) {
+                    String undoId = UndoTask.PREFIX + task.id();
+                    if (byId.containsKey(undoId)) throw new IllegalArgumentException("Task ID is reserved for undo: " + undoId);
+                    if (task.http() != null && task.undo().http() == null) {
+                        throw new IllegalArgumentException("Undo needs an http request because the task has one: " + task.id());
+                    }
+                    if (task.undo().http() != null) task.undo().http().validate(undoId);
+                    earlier.add(task.id());
+                    validateInputs(undoId, task.undo().inputs(), task.undo().http(), earlier);
+                }
+            }
+        }
+
+        private static void validateInputs(String task, Map<String, TaskInput> inputs, HttpCall http, Set<String> sources) {
+            inputs.forEach((name, input) -> {
+                if (!name.matches(Template.NAME)) {
+                    throw new IllegalArgumentException("Input names need a letter, then letters, digits or underscores, in task: " + task);
+                }
+                if (input == null || !input.validPath()) {
+                    throw new IllegalArgumentException("Input " + name + " needs a path that is empty or starts with / in task: " + task);
+                }
+                // Only an earlier task has finished for certain when this one starts.
+                if (input.task() != null && !sources.contains(input.task())) {
+                    throw new IllegalArgumentException("Input " + name + " must come from a task that " + task + " depends on");
+                }
+            });
+            if (http != null) {
+                for (String name : Template.names(http)) {
+                    if (!inputs.containsKey(name)) {
+                        throw new IllegalArgumentException("Undefined input {{" + name + "}} in task: " + task);
                     }
                 }
             }

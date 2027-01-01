@@ -1,12 +1,14 @@
 import { accessToken, rejected } from "../auth/session";
 export type HttpCall = { method: string; url: string; body?: unknown };
+type Inputs = Record<string, { task?: string; path: string }>;
 export type Task = {
   id: string;
   dependsOn: string[];
   timeoutMs?: number;
   http?: HttpCall;
-  inputs?: Record<string, { task?: string; path: string }>;
+  inputs?: Inputs;
   when?: string;
+  undo?: { http?: HttpCall; inputs?: Inputs };
 };
 export type Draft = { id: string; name: string; tasks: Task[] };
 export type Workflow = Draft & { version: number; createdAt: string };
@@ -27,6 +29,7 @@ export type TaskRun = Timing & {
   businessAttempt: number;
   nextAttemptAt: string | null;
   timeoutMs: number;
+  undoOf: string | null;
 };
 export type Run = Timing & {
   executionId: string;

@@ -148,7 +148,9 @@ function SnapshotView({ run }: { run: Snapshot }) {
   const [selected, select] = useState(run.tasks[0].id);
   const task = run.tasks.find((t) => t.id === selected)!;
   const workflow = useVersion(run.workflowId, run.version);
-  const skipped = run.tasks.filter((t) => t.status === "SKIPPED").length;
+  const defined = run.tasks.filter((t) => !t.undoOf);
+  const skipped = defined.filter((t) => t.status === "SKIPPED").length;
+  const undos = run.tasks.filter((t) => t.undoOf);
   return (
     <>
       <Title
@@ -172,9 +174,15 @@ function SnapshotView({ run }: { run: Snapshot }) {
         <div className="spread mb-3">
           <h2>Task progress</h2>
           <span aria-live="polite">
-            {run.tasks.filter((t) => t.status === "SUCCEEDED").length} of{" "}
-            {run.tasks.length} succeeded
+            {defined.filter((t) => t.status === "SUCCEEDED").length} of{" "}
+            {defined.length} succeeded
             {skipped > 0 && ", " + skipped + " skipped"}
+            {undos.length > 0 &&
+              ", " +
+                undos.filter((t) => t.status === "SUCCEEDED").length +
+                " of " +
+                undos.length +
+                " undone"}
           </span>
         </div>
         <Data query={workflow}>

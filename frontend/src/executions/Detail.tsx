@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import {
@@ -14,11 +14,13 @@ import {
   Data,
   date,
   Empty,
+  Failure,
   human,
   Title,
   usePager,
   useVersion,
 } from "../shared/ui";
+import { Permission } from "../auth/Guard";
 import Graph from "../workflows/Graph";
 
 function Attempts({ id, task }: { id: string; task: TaskRun }) {
@@ -144,6 +146,32 @@ function Events({ run }: { run: Snapshot }) {
     </section>
   );
 }
+function Cancel({ id }: { id: string }) {
+  const client = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () => api.cancel(id),
+    onSuccess: (run) => client.setQueryData(["snapshot", id], run),
+  });
+  return (
+    <>
+      <button
+        className="danger"
+        disabled={cancel.isPending}
+        onClick={() => {
+          if (
+            confirm(
+              "Cancel this run? Running tasks finish first, then completed tasks with an undo step are undone.",
+            )
+          )
+            cancel.mutate();
+        }}
+      >
+        {cancel.isPending ? "Cancelling…" : "Cancel run"}
+      </button>
+      {cancel.error && <Failure error={cancel.error} />}
+    </>
+  );
+}
 function SnapshotView({ run }: { run: Snapshot }) {
   const [selected, select] = useState(run.tasks[0].id);
   const task = run.tasks.find((t) => t.id === selected)!;
@@ -165,11 +193,21 @@ function SnapshotView({ run }: { run: Snapshot }) {
           </>
         }
       >
+        {active(run) && !run.failureReason && (
+          <Permission role="OPERATOR">
+            <Cancel id={run.executionId} />
+          </Permission>
+        )}
         <Link className="btn" to={versionPath(run.workflowId, run.version)}>
           Definition v{run.version}
         </Link>
       </Title>
-      {run.failureReason && <div className="notice">{run.failureReason}</div>}
+      {run.failureReason && (
+        <div className="notice">
+          {run.failureReason}
+          {active(run) && ". Finishing running and undo tasks."}
+        </div>
+      )}
       <section className="panel mb-5">
         <div className="spread mb-3">
           <h2>Task progress</h2>

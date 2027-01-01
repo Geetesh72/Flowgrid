@@ -23,6 +23,7 @@ flowchart LR
 - Pass run input and task outputs into later requests.
 - Run or skip tasks with rules over run input and earlier outputs.
 - Undo finished work in reverse order when a run fails.
+- Cancel a run and undo what it already did.
 - Repeat a start request safely without creating a second run.
 - Stop tasks that exceed their time limit and retry them under the run policy.
 - Follow retries, task outcomes and audit events in the console.
@@ -187,6 +188,15 @@ Import [the collection](postman/flowgrid.postman_collection.json) to create a wo
 Tokens last five minutes. The collection contains no credentials, so remove any token before exporting it again. Placeholders such as `{{order}}` belong to FlowGrid, so do not create Postman variables with the same names.
 
 For the standard local setup, change the ports in the collection variables to 8080, 8180 and 5173. The HTTP task in the example also needs its target listed in `flowgrid.http.allowed-hosts`, which the demo already does.
+
+### Cancelling a run
+
+`POST /executions/{id}/cancel` stops a run. The caller needs the operator or admin role, and the console has a **Cancel run** button.
+
+- Tasks that have not started are skipped, and nothing is retried.
+- An attempt that is already running may finish, within its time limit, so FlowGrid knows its result. Interrupting a payment would leave nobody sure whether it happened.
+- Finished tasks that define `undo` are then undone, and the run becomes `CANCELLED`. Until then it stays `RUNNING`.
+- Cancelling twice changes nothing. A run that has finished, or is already being undone after a failure, returns 409.
 
 ## Measured behavior
 

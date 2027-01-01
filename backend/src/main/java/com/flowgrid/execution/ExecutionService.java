@@ -83,6 +83,15 @@ public class ExecutionService implements AutoCloseable {
         return traces.database("snapshot", () -> repository.snapshot(id).orElseThrow(ExecutionNotFoundException::new));
     }
 
+    /** Returns the run as it is now. It may still be waiting for running attempts or undo tasks. */
+    public WorkflowExecution.Snapshot cancel(UUID id) {
+        traces.database("cancel", () -> {
+            repository.cancel(id);
+            return null;
+        });
+        return get(id);
+    }
+
     private void work() {
         String worker = UUID.randomUUID().toString();
         while (!stopping) {
@@ -213,5 +222,10 @@ public class ExecutionService implements AutoCloseable {
     public record Admission(UUID executionId, boolean replayed) {}
 
     public static class StartKeyReusedException extends RuntimeException {}
+    public static class CannotCancelException extends RuntimeException {
+        CannotCancelException(String reason) {
+            super(reason);
+        }
+    }
     public static class ExecutionNotFoundException extends RuntimeException {}
 }

@@ -60,7 +60,7 @@ public class ExecutionController {
             try {
                 status = WorkflowStatus.valueOf(params.getFirst("status"));
             } catch (IllegalArgumentException invalid) {
-                throw new IllegalArgumentException("status must be QUEUED, RUNNING, SUCCEEDED or FAILED");
+                throw new IllegalArgumentException("status must be QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED");
             }
         }
         var rows = queries.list(params.getFirst("workflowId"), version, status, page.uuidCursor(), page.limit() + 1);
@@ -70,6 +70,11 @@ public class ExecutionController {
     @GetMapping("/executions/{executionId}")
     WorkflowExecution.Snapshot get(@PathVariable UUID executionId) {
         return executions.get(executionId);
+    }
+
+    @PostMapping("/executions/{executionId}/cancel")
+    ResponseEntity<WorkflowExecution.Snapshot> cancel(@PathVariable UUID executionId) {
+        return ResponseEntity.accepted().body(executions.cancel(executionId));
     }
 
     // Separate from the snapshot, which the dashboard polls, because values can be large.

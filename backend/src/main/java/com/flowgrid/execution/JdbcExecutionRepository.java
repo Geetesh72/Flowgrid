@@ -142,6 +142,40 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         }, tenant.id(), id);
     }
 
+    @Override
+    @Transactional
+    public void cancel(UUID id) {
+        record Run(boolean finished, boolean cancelled) {}
+        // The same lock that claims and completions take, so neither can interleave with the changes below.
+        var runs = jdbc.query("""
+                SELECT finished_at IS NOT NULL, cancelled_at IS NOT NULL FROM workflow_executions
+                WHERE tenant_id=? AND id=? FOR UPDATE
+                """, (rs, row) -> new Run(rs.getBoolean(1), rs.getBoolean(2)), tenant.id(), id);
+        if (runs.isEmpty()) throw new ExecutionService.ExecutionNotFoundException();
+        if (runs.getFirst().cancelled()) return;
+        boolean undoing = jdbc.queryForObject(
+                "SELECT EXISTS(SELECT FROM task_executions WHERE execution_id=? AND undo_of IS NOT NULL)", Boolean.class, id);
+        if (runs.getFirst().finished()) throw new ExecutionService.CannotCancelException("This run has already finished.");
+        if (undoing) throw new ExecutionService.CannotCancelException("This run has failed and is already being undone.");
+
+        jdbc.update("""
+                UPDATE workflow_executions SET cancelled_at=clock_timestamp(), failure_reason=coalesce(failure_reason, 'Cancelled')
+                WHERE id=?
+                """, id);
+        int skipped = jdbc.update("""
+                UPDATE task_executions SET status='SKIPPED', finished_at=clock_timestamp(), failure_reason='Run cancelled'
+                WHERE execution_id=? AND status='PENDING'
+                """, id);
+        if (skipped > 0) events.publishEvent(new Transition(TASK_SKIPPED, skipped));
+        int failed = jdbc.update("""
+                UPDATE task_executions SET status='FAILED', finished_at=clock_timestamp(), next_attempt_at=NULL,
+                    failure_reason=failure_reason || ': run cancelled'
+                WHERE execution_id=? AND status='RETRY_WAIT'
+                """, id);
+        if (failed > 0) events.publishEvent(new Transition(TASK_FAILED, failed));
+        finalizeRun(id, null);
+    }
+
     private static Instant time(ResultSet rs, String column) throws SQLException {
         var timestamp = rs.getTimestamp(column);
         return timestamp == null ? null : timestamp.toInstant();
@@ -355,6 +389,14 @@ public class JdbcExecutionRepository implements ExecutionRepository {
 
     private boolean retry(Claim claim, String reason, String outcome, String finalReason, String finalOutcome) {
         var policy = lockExecution(claim.executionId());
+        // Undo tasks keep their retries after a cancellation.
+        boolean cancelled = jdbc.queryForObject("""
+                SELECT e.cancelled_at IS NOT NULL AND t.undo_of IS NULL
+                FROM workflow_executions e JOIN task_executions t ON t.execution_id=e.id WHERE e.id=? AND t.task_id=?
+                """, Boolean.class, claim.executionId(), claim.task().id());
+        if (cancelled) {
+            return finish(claim, reason + ": run cancelled", outcome.equals("TIMED_OUT") ? outcome : "PERMANENT_FAILURE");
+        }
         if (claim.businessAttempt() >= policy.maxAttempts()) {
             return finish(claim, finalReason, finalOutcome);
         }
@@ -429,18 +471,23 @@ public class JdbcExecutionRepository implements ExecutionRepository {
         if (planUndo(id)) return;
         var terminal = jdbc.queryForList("""
                 UPDATE workflow_executions SET finished_at=clock_timestamp(),
-                    status=CASE WHEN failure_reason IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END
+                    status=CASE WHEN cancelled_at IS NOT NULL THEN 'CANCELLED'
+                        WHEN failure_reason IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END
                 WHERE id=? AND NOT EXISTS (
                     SELECT 1 FROM task_executions WHERE execution_id=? AND status IN ('PENDING','RUNNING','RETRY_WAIT'))
                 RETURNING status
                 """, String.class, id, id);
         if (!terminal.isEmpty()) {
-            events.publishEvent(new Transition("SUCCEEDED".equals(terminal.getFirst()) ? WORKFLOW_SUCCEEDED : WORKFLOW_FAILED));
+            events.publishEvent(new Transition(switch (WorkflowStatus.valueOf(terminal.getFirst())) {
+                case SUCCEEDED -> WORKFLOW_SUCCEEDED;
+                case CANCELLED -> WORKFLOW_CANCELLED;
+                default -> WORKFLOW_FAILED;
+            }));
         }
     }
 
     /**
-     * Once a failed run has nothing left to do, adds an undo task for every finished task that defines one.
+     * Once a failed or cancelled run has nothing left to do, adds an undo task for every finished task that defines one.
      * The run stays RUNNING until they finish. Called with the parent locked, so this happens once.
      */
     private boolean planUndo(UUID id) {

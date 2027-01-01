@@ -2,6 +2,7 @@ package com.flowgrid.api;
 
 import com.flowgrid.definition.api.WorkflowController;
 
+import com.flowgrid.execution.ExecutionService.CannotCancelException;
 import com.flowgrid.execution.ExecutionService.CapacityExceededException;
 import com.flowgrid.execution.ExecutionService.ExecutionNotFoundException;
 import com.flowgrid.execution.ExecutionService.StartKeyReusedException;
@@ -63,6 +64,11 @@ class WorkflowErrors {
     @ExceptionHandler(ExecutionNotFoundException.class)
     ProblemDetail missingExecution() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Execution not found.");
+    }
+
+    @ExceptionHandler(CannotCancelException.class)
+    ProblemDetail cannotCancel(CannotCancelException error) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, error.getMessage());
     }
 
     @ExceptionHandler(StartKeyReusedException.class)
